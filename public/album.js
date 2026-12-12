@@ -136,6 +136,7 @@ async function finishLogout() {
 
 const closeFullscreen = ui["close-fullscreen"];
 const openFullscreen = ui["open-fullscreen"];
+const toggleSettings = ui["toggle-settings"];
 const footer = ui.album.querySelector("footer");
 const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
 const appleTouchDevice = navigator.maxTouchPoints > 0 && /iPhone|iPad|iPod|Macintosh/i.test(navigator.userAgent);
@@ -143,13 +144,25 @@ const autoHideControls = standalone || appleTouchDevice || matchMedia("(pointer:
 let controlsTimer;
 let keyboardControls = false;
 
+function hideControls() {
+    clearTimeout(controlsTimer);
+    toggleSettings.setAttribute("aria-expanded", "false");
+    ui.album.classList.add("controls-hidden");
+}
+
+toggleSettings.onclick = () => {
+    const expanded = toggleSettings.getAttribute("aria-expanded") === "true";
+    toggleSettings.setAttribute("aria-expanded", String(!expanded));
+    showControls();
+};
+
 function showControls() {
     if (!autoHideControls || ui.album.hidden) return;
     clearTimeout(controlsTimer);
     ui.album.classList.remove("controls-hidden");
     if (ui.photo.hidden || !photos.length) return;
     controlsTimer = setTimeout(() => {
-        if (!keyboardControls || !footer.querySelector(":focus-visible")) ui.album.classList.add("controls-hidden");
+        if (!keyboardControls || !footer.querySelector(":focus-visible")) hideControls();
     }, 4000);
 }
 
@@ -160,8 +173,7 @@ if (autoHideControls) {
         if (ui.album.classList.contains("controls-hidden")) {
             showControls();
         } else {
-            clearTimeout(controlsTimer);
-            ui.album.classList.add("controls-hidden");
+            hideControls();
         }
     });
     ui.album.addEventListener("pointerdown", () => { keyboardControls = false; });
@@ -239,8 +251,8 @@ document.addEventListener("fullscreenchange", () => {
         return;
     }
     immersive = true;
-    clearTimeout(controlsTimer);
-    ui.album.classList.add("immersive", "controls-hidden");
+    hideControls();
+    ui.album.classList.add("immersive");
     openFullscreen.textContent = "전체 화면 닫기";
     revealClose();
 });
@@ -270,6 +282,7 @@ function showLogin(message = "") {
     recoveryTimer = undefined;
     lastRecovery = -Infinity;
     ui.album.classList.remove("controls-hidden");
+    toggleSettings.setAttribute("aria-expanded", "false");
     photos = [];
     sequence = [];
     clearPicture();

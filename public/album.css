@@ -28,10 +28,6 @@ main:has(#album:not([hidden])) { display: block; padding: 0; }
 }
 #album.immersive { position: fixed; inset: 0; height: auto; }
 #album.controls-hidden footer { display: none; }
-#album.controls-hidden #photo {
-    bottom: env(safe-area-inset-bottom);
-    height: calc(100% - env(safe-area-inset-top) - env(safe-area-inset-bottom));
-}
 #close-fullscreen { position: absolute; z-index: 1; top: max(14px, env(safe-area-inset-top)); left: max(14px, env(safe-area-inset-left)); width: 48px; padding: 0; background: #151412e8; font-size: 30px; line-height: 1; }
 footer {
     position: relative;
@@ -42,7 +38,7 @@ footer {
     padding: 4px max(6px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
     font-size: 0.8125rem;
 }
-.caption, .controls, .mode { display: flex; gap: 4px; align-items: center; white-space: nowrap; }
+.caption, .controls, .mode, #album-settings { display: flex; gap: 4px; align-items: center; white-space: nowrap; }
 .caption { min-width: 0; max-width: 20vw; }
 #offline-status {
     position: absolute;
@@ -64,6 +60,28 @@ footer {
 #offline-setting { min-height: 32px; }
 #position { white-space: nowrap; color: #edbc82; font-variant-numeric: tabular-nums; }
 #filename { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#toggle-settings { display: none; }
+
+@media (max-width: 640px) {
+    .controls { overflow: visible; }
+    .controls button, .controls select { min-height: 36px; min-width: 30px; }
+    #toggle-settings { display: inline-block; }
+    #album-settings {
+        position: absolute;
+        right: max(6px, env(safe-area-inset-right));
+        bottom: calc(100% + 6px);
+        left: max(6px, env(safe-area-inset-left));
+        z-index: 1;
+        display: none;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding: 8px;
+        border: 1px solid #655a4f;
+        border-radius: 8px;
+        background: #151412;
+    }
+    #toggle-settings[aria-expanded="true"] + #album-settings { display: flex; }
+}
 #status { margin: 14px 0; }
 #status:empty { display: none; }
 main:has(#album:not([hidden])) #status, main:has(#album:not([hidden])) #retry { position: fixed; top: max(12px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); max-width: 90vw; background: #211d19; border-radius: 8px; padding: 8px 12px; margin: 0; }
