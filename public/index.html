@@ -8,8 +8,8 @@
     <title>가족 사진첩 · 빌드 20261212201046</title>
     <link rel="manifest" href="/album.webmanifest">
     <link rel="apple-touch-icon" href="/icon-192.png">
-    <link rel="stylesheet" href="/album.css?v=23">
-    <script type="module" src="/album.js?v=24"></script>
+    <link rel="stylesheet" href="/album.css?v=27">
+    <script type="module" src="/album.js?v=27"></script>
 </head>
 <body>
     <main>
@@ -24,7 +24,29 @@
             </form>
         </section>
         <section id="album" aria-label="사진 슬라이드" hidden>
-            <div id="stage"><img id="photo" alt="" hidden></div>
+            <div id="stage">
+                <img id="photo" alt="" hidden>
+                <div id="video-controls" role="group" aria-label="동영상 재생 도구" hidden>
+                    <button id="video-play" type="button" aria-label="일시정지">
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <path class="when-on" d="M6 4h4v16H6zm8 0h4v16h-4z"/>
+                            <path class="when-off" d="M6 3l15 9-15 9z"/>
+                        </svg>
+                    </button>
+                    <span id="video-elapsed">0:00</span>
+                    <input id="video-seek" type="range" min="0" max="30" step="0.01" value="0" aria-label="동영상 재생 위치">
+                    <span id="video-duration">0:00</span>
+                    <button id="video-mute" type="button" aria-label="음소거 해제">
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M2 9h4l6-5v16l-6-5H2z"/>
+                            <g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                                <path class="when-on" d="M15.5 8a6 6 0 0 1 0 8M18.5 5a10 10 0 0 1 0 14"/>
+                                <path class="when-off" d="M16 9l6 6m0-6-6 6"/>
+                            </g>
+                        </svg>
+                    </button>
+                </div>
+            </div>
             <button id="close-fullscreen" type="button" aria-label="전체 화면 닫기" hidden>×</button>
             <footer>
                 <div class="caption"><span id="position"></span><strong id="filename"></strong></div>

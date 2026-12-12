@@ -13,12 +13,14 @@ export function stopVideo(element) {
     if (!(element instanceof HTMLVideoElement)) return;
     element.onerror = null;
     element.onended = null;
+    element.ontimeupdate = null;
+    element.onvolumechange = null;
     element.pause();
     element.removeAttribute("src");
     element.load();
 }
 
-export function loadVideo(source, signal) {
+export function loadVideo(source, signal, preload = false) {
     const video = document.createElement("video");
     video.defaultMuted = true;
     video.muted = true;
@@ -27,11 +29,14 @@ export function loadVideo(source, signal) {
     return new Promise((resolve, reject) => {
         signal.throwIfAborted();
         const timeout = setTimeout(failed, 15_000);
+        let frameTimeout;
         function cleanup() {
             clearTimeout(timeout);
+            clearTimeout(frameTimeout);
             signal.removeEventListener("abort", failed);
             video.removeEventListener("error", failed);
             video.removeEventListener("loadedmetadata", loaded);
+            video.removeEventListener("loadeddata", ready);
         }
         function failed() {
             cleanup();
@@ -43,6 +48,15 @@ export function loadVideo(source, signal) {
                 failed();
                 return;
             }
+            if (preload && video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+                // Some mobile browsers defer the first frame until play() is called.
+                video.addEventListener("loadeddata", ready, { once: true });
+                frameTimeout = setTimeout(ready, 750);
+                return;
+            }
+            ready();
+        }
+        function ready() {
             cleanup();
             resolve(video);
         }

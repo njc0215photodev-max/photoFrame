@@ -9,7 +9,7 @@ const supportedTypes = new Set([
 const supportedVideos = new Set(["video/mp4", "video/quicktime"]);
 const maxVideoDuration = 30_000;
 
-type Photo = { id: string; name: string; mimeType: string; version: string; createdTime: string };
+type Photo = { id: string; name: string; mimeType: string; version: string; createdTime: string; size?: string };
 type Metadata = Photo & {
     parents?: string[];
     trashed?: boolean;
@@ -105,7 +105,7 @@ export class Drive {
         do {
             const response = await this.get("", {
                 q: `'${this.folder}' in parents and trashed = false and (mimeType contains 'image/' or mimeType = 'application/octet-stream' or mimeType = 'video/mp4' or mimeType = 'video/quicktime')`,
-                fields: "nextPageToken,files(id,name,mimeType,version,createdTime,capabilities/canDownload,videoMediaMetadata/durationMillis)",
+                fields: "nextPageToken,files(id,name,mimeType,version,createdTime,size,capabilities/canDownload,videoMediaMetadata/durationMillis)",
                 orderBy: "createdTime desc,name",
                 pageSize: "100",
                 includeItemsFromAllDrives: "true",
@@ -115,8 +115,8 @@ export class Drive {
             for (const photo of page.files ?? []) {
                 const mimeType = mediaType(photo);
                 if (mimeType && (includeHeic || !/^image\/hei[cf]/.test(mimeType)) && photo.capabilities?.canDownload) {
-                    const { id, name, version, createdTime } = photo;
-                    photos.push({ id, name, mimeType, version, createdTime });
+                    const { id, name, version, createdTime, size } = photo;
+                    photos.push({ id, name, mimeType, version, createdTime, size });
                 }
             }
             pageToken = page.nextPageToken;

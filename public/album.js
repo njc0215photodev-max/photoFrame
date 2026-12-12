@@ -43,7 +43,9 @@ let displayedKey = "";
 let displayedId = "";
 let requestedKey = "";
 let renderVersion = 0;
-let nextPicture;
+const preloadCount = 3;
+const videoPreloadBudget = 64 * 1024 * 1024;
+const preloads = new Map();
 let albumController = new AbortController();
 const photoRequests = new Map();
 const unusableVideos = new Set();
@@ -140,44 +142,113 @@ const closeFullscreen = ui["close-fullscreen"];
 const openFullscreen = ui["open-fullscreen"];
 const toggleSettings = ui["toggle-settings"];
 const footer = ui.album.querySelector("footer");
+const videoControls = ui["video-controls"];
+const videoSeek = ui["video-seek"];
+let seekPointer;
 const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
-const appleTouchDevice = navigator.maxTouchPoints > 0 && /iPhone|iPad|iPod|Macintosh/i.test(navigator.userAgent);
+const appleTouchDevice = /iPhone|iPad|iPod/i.test(navigator.userAgent)
+    || (navigator.maxTouchPoints > 0 && /Macintosh/i.test(navigator.userAgent));
 const autoHideControls = standalone || appleTouchDevice || matchMedia("(pointer: coarse)").matches;
 let controlsTimer;
 let keyboardControls = false;
 
+// Safari can retain a viewport offset after the keyboard or fullscreen UI closes.
+function fitAppleViewport() {
+    const viewport = window.visualViewport;
+    if (!appleTouchDevice || ui.album.hidden || (viewport && viewport.scale !== 1)) return;
+    if (window.scrollY) window.scrollTo(0, 0);
+    let height = viewport?.height || window.innerHeight;
+    if (document.fullscreenElement) {
+        // iPad can still subtract the status bar in fullscreen. Exclude smaller windows.
+        const fullHeight = innerWidth === screen.width ? screen.height
+            : innerWidth === screen.height ? screen.width : 0;
+        if (height >= fullHeight * 0.9) height = Math.max(height, fullHeight);
+    }
+    ui.album.style.top = `${Math.max(0, viewport?.offsetTop || 0)}px`;
+    ui.album.style.height = `${height}px`;
+}
+
+if (appleTouchDevice) {
+    let frame;
+    const scheduleFit = () => {
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(fitAppleViewport);
+    };
+    window.visualViewport?.addEventListener("resize", scheduleFit);
+    window.visualViewport?.addEventListener("scroll", scheduleFit);
+    window.addEventListener("resize", scheduleFit);
+    window.addEventListener("scroll", scheduleFit);
+    window.addEventListener("pageshow", scheduleFit);
+    document.addEventListener("fullscreenchange", scheduleFit);
+    document.addEventListener("visibilitychange", scheduleFit);
+}
+
 function hideControls() {
     clearTimeout(controlsTimer);
+    videoControls.hidden = true;
     toggleSettings.setAttribute("aria-expanded", "false");
     ui.album.classList.add("controls-hidden");
 }
 
 toggleSettings.onclick = () => {
+    videoControls.hidden = true;
     const expanded = toggleSettings.getAttribute("aria-expanded") === "true";
     toggleSettings.setAttribute("aria-expanded", String(!expanded));
     showControls();
 };
 
 function showControls() {
-    if (!autoHideControls || ui.album.hidden) return;
+    if (ui.album.hidden || (!autoHideControls && videoControls.hidden)) return;
     clearTimeout(controlsTimer);
-    ui.album.classList.remove("controls-hidden");
-    if (ui.photo.hidden || !photos.length) return;
+    if (autoHideControls) ui.album.classList.remove("controls-hidden");
+    if (ui.photo.hidden || !photos.length || seekPointer !== undefined) return;
     controlsTimer = setTimeout(() => {
-        if (!keyboardControls || !footer.querySelector(":focus-visible")) hideControls();
+        if (keyboardControls && ui.album.querySelector("footer :focus-visible, #video-controls :focus-visible")) return;
+        if (autoHideControls) hideControls();
+        else videoControls.hidden = true;
     }, 4000);
 }
 
+ui.stage.addEventListener("click", event => {
+    if (ui.photo.hidden || !photos.length || videoControls.contains(event.target)) return;
+    if (ui.photo instanceof HTMLVideoElement) {
+        if (!videoControls.hidden) {
+            videoControls.hidden = true;
+            if (autoHideControls) hideControls();
+            return;
+        }
+        toggleSettings.setAttribute("aria-expanded", "false");
+        videoControls.hidden = false;
+        updatePlayer();
+        showControls();
+    } else if (autoHideControls) {
+        if (ui.album.classList.contains("controls-hidden")) showControls();
+        else hideControls();
+    }
+});
+
+ui.stage.addEventListener("keydown", event => {
+    if (event.target !== ui.photo || !(ui.photo instanceof HTMLVideoElement)) return;
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    ui.photo.click();
+    if (!videoControls.hidden) ui["video-play"].focus({ preventScroll: true });
+});
+
+videoControls.addEventListener("pointerdown", () => {
+    keyboardControls = false;
+    showControls();
+});
+videoControls.addEventListener("keydown", () => {
+    keyboardControls = true;
+    showControls();
+});
+videoControls.addEventListener("focusout", () => {
+    if (!videoControls.hidden) showControls();
+});
+
 if (autoHideControls) {
     ui.album.classList.add("auto-hide-controls");
-    ui.stage.addEventListener("click", () => {
-        if (ui.photo.hidden || !photos.length) return;
-        if (ui.album.classList.contains("controls-hidden")) {
-            showControls();
-        } else {
-            hideControls();
-        }
-    });
     ui.album.addEventListener("pointerdown", () => { keyboardControls = false; });
     footer.addEventListener("pointerdown", () => {
         keyboardControls = false;
@@ -266,6 +337,7 @@ function status(message = "", retry = false) {
 
 function cancelPhotoRequests() {
     albumController.abort();
+    releasePreloads();
     stopHeicDecoding();
     albumController = new AbortController();
     photoRequests.clear();
@@ -301,12 +373,19 @@ function clearPictureUrl() {
     pictureUrl = undefined;
 }
 
-function releaseNextPicture() {
-    const previous = nextPicture;
-    nextPicture = undefined;
-    if (previous) void previous.ready.then(picture => {
+function releasePreload(key) {
+    const entry = preloads.get(key);
+    preloads.delete(key);
+    entry.controller.abort();
+    void entry.ready.then(picture => {
         if (picture) discardPicture(picture);
     });
+}
+
+function releasePreloads(keep) {
+    for (const key of preloads.keys()) {
+        if (!keep?.has(key)) releasePreload(key);
+    }
 }
 
 function discardPicture({ image, url }) {
@@ -318,8 +397,7 @@ function clearPicture() {
     renderVersion++;
     clearTimeout(timer);
     timer = undefined;
-    releaseNextPicture();
-    stopVideo(ui.photo);
+    resetPlayer();
     ui.photo.removeAttribute("src");
     clearPictureUrl();
     ui.photo.hidden = true;
@@ -329,39 +407,50 @@ function clearPicture() {
     requestedKey = "";
 }
 
-function getPhoto(photo) {
+function getPhoto(photo, signal = albumController.signal) {
+    // A download shared with offline sync must outlive individual preload slots.
+    if (offlineEnabled) signal = albumController.signal;
     const key = photoUrl(photo);
-    let pending = photoRequests.get(key);
-    if (!pending) {
-        const signal = albumController.signal;
-        pending = readPhoto(photo, { signal, online: !offline, persist: offlineEnabled }).then(async result => {
+    let request = photoRequests.get(key);
+    if (!request || request.signal.aborted) {
+        const pending = readPhoto(photo, { signal, online: !offline, persist: offlineEnabled }).then(async result => {
             if (result.signedOut && !signal.aborted) {
                 showLogin("로그인 기간이 끝났습니다. 다시 로그인해 주세요.");
                 await clearSavedPhotos().catch(() => {});
             }
             return result;
         }).finally(() => {
-            if (photoRequests.get(key) === pending) photoRequests.delete(key);
+            if (photoRequests.get(key) === request) photoRequests.delete(key);
         });
-        photoRequests.set(key, pending);
+        request = { pending, signal };
+        photoRequests.set(key, request);
     }
-    return pending;
+    return request.pending;
 }
 
-async function decodePhoto(photo) {
-    const signal = albumController.signal;
+async function decodePhoto(photo, preload) {
+    const signal = preload && AbortSignal.any
+        ? AbortSignal.any([albumController.signal, preload.controller.signal])
+        : albumController.signal;
     let url;
     try {
         if (isVideo(photo)) {
-            const cached = offlineEnabled
-                ? await readPhoto(photo, { signal, online: false, persist: true }).catch(() => null)
-                : null;
+            let cached;
+            if (preload?.videoBytes) {
+                preload.downloading = true;
+                cached = await getPhoto(photo, signal);
+                preload.downloading = false;
+            } else if (offlineEnabled) {
+                cached = await readPhoto(photo, { signal, online: false, persist: true }).catch(() => null);
+            }
+            signal.throwIfAborted();
             if (cached?.blob) url = URL.createObjectURL(cached.blob);
             if (!url && offline) return;
-            const image = await loadVideo(url ?? photoUrl(photo), signal);
+            const image = await loadVideo(url ?? photoUrl(photo), signal, Boolean(preload));
             return { image, url };
         }
-        const { blob } = await getPhoto(photo);
+        const { blob } = await getPhoto(photo, signal);
+        signal.throwIfAborted();
         if (!blob) return;
         url = URL.createObjectURL(blob);
         const image = new Image();
@@ -393,11 +482,32 @@ function photoAt(step) {
 }
 
 function preloadNext() {
-    const photo = sequence.length > 1 && photoAt(1);
-    const key = photo && photoUrl(photo);
-    if (nextPicture?.key === key) return;
-    releaseNextPicture();
-    if (photo) nextPicture = { key, ready: decodePhoto(photo) };
+    if (requestedKey || ui.album.hidden) return;
+    const upcoming = new Map();
+    for (let step = 1; step <= preloadCount && step < sequence.length; step++) {
+        const photo = photoAt(step);
+        upcoming.set(photoUrl(photo), photo);
+    }
+    releasePreloads(upcoming);
+
+    // Start only one background decode at a time, in playback order.
+    let remaining = videoPreloadBudget;
+    for (const entry of preloads.values()) {
+        if (entry.loading) return;
+        remaining -= entry.videoBytes;
+    }
+    for (const [key, photo] of upcoming) {
+        if (preloads.has(key)) continue;
+        const size = isVideo(photo) ? Number(photo.size) : 0;
+        const videoBytes = size > 0 && size <= remaining ? size : 0;
+        const entry = { controller: new AbortController(), loading: true, videoBytes };
+        preloads.set(key, entry);
+        entry.ready = decodePhoto(photo, entry).finally(() => {
+            entry.loading = false;
+            if (preloads.get(key) === entry) preloadNext();
+        });
+        return;
+    }
 }
 
 function arrange() {
@@ -420,19 +530,86 @@ function arrange() {
 function schedule() {
     clearTimeout(timer);
     timer = undefined;
+    // Only the video's ended event advances a clip, even when the interval changes.
+    if (ui.photo instanceof HTMLVideoElement) return;
     const delay = Number(intervalSelect.value) * 1000;
-    if (playing && delay && sequence.length > 1 && !requestedKey && !(ui.photo instanceof HTMLVideoElement)) timer = setTimeout(() => {
+    if (playing && delay && sequence.length > 1 && !requestedKey) timer = setTimeout(() => {
         timer = undefined;
         move(1);
     }, delay);
 }
 
+function resetPlayer() {
+    videoControls.hidden = true;
+    seekPointer = undefined;
+    stopVideo(ui.photo);
+}
+
+function formatTime(seconds) {
+    return `0:${String(Math.floor(seconds)).padStart(2, "0")}`;
+}
+
+function updateProgress() {
+    const media = ui.photo;
+    if (videoControls.hidden || !(media instanceof HTMLVideoElement)) return;
+    if (seekPointer === undefined) videoSeek.value = String(media.currentTime);
+    const elapsed = formatTime(videoSeek.valueAsNumber);
+    ui["video-elapsed"].textContent = elapsed;
+    videoSeek.setAttribute("aria-valuetext", `${elapsed} / ${formatTime(media.duration)}`);
+}
+
+function updatePlayer() {
+    const media = ui.photo;
+    const active = playing && !media.ended;
+    ui.play.textContent = active ? "일시정지" : "재생";
+    if (videoControls.hidden || !(media instanceof HTMLVideoElement)) return;
+    const play = ui["video-play"];
+    const sound = ui["video-mute"];
+    play.classList.toggle("on", active);
+    play.setAttribute("aria-label", active ? "일시정지" : "재생");
+    sound.classList.toggle("on", !media.muted);
+    sound.setAttribute("aria-label", media.muted ? "음소거 해제" : "음소거");
+    videoSeek.max = String(media.duration);
+    ui["video-duration"].textContent = formatTime(media.duration);
+    updateProgress();
+}
+
+ui["video-mute"].onclick = () => {
+    ui.photo.muted = !ui.photo.muted;
+    updatePlayer();
+};
+videoSeek.onpointerdown = event => {
+    seekPointer = event.pointerId;
+    ui.photo.pause();
+};
+videoSeek.oninput = () => {
+    ui.photo.currentTime = videoSeek.valueAsNumber;
+    updateProgress();
+    showControls();
+};
+function finishSeek(event) {
+    if (event.pointerId !== seekPointer) return;
+    seekPointer = undefined;
+    if (ui.photo.ended) videoEnded();
+    else updateVideoPlayback();
+    showControls();
+}
+window.addEventListener("pointerup", finishSeek);
+window.addEventListener("pointercancel", finishSeek);
+
+function videoEnded() {
+    if (!ui.photo.ended || displayedId !== current || seekPointer !== undefined) return;
+    updatePlayer();
+    if (playing && intervalSelect.value !== "0") move(1);
+}
+
 function updateVideoPlayback() {
     const media = ui.photo;
+    updatePlayer();
     ui.play.hidden = intervalSelect.value === "0" && !(media instanceof HTMLVideoElement);
     if (!(media instanceof HTMLVideoElement) || media.hidden) return;
     media.loop = sequence.length === 1 && intervalSelect.value !== "0";
-    if (playing && !media.ended && media.paused) {
+    if (playing && !media.ended && media.paused && seekPointer === undefined) {
         void media.play().catch(error => {
             if (media === ui.photo && displayedId === current && playing && error.name !== "AbortError") {
                 skipVideo(displayedId, displayedKey);
@@ -467,6 +644,7 @@ async function display() {
     const photo = photos.find(item => item.id === sequence[index]);
     ui.previous.disabled = ui.next.disabled = sequence.length < 2;
     if (!photo) {
+        releasePreloads();
         clearPicture();
         showControls();
         ui.position.textContent = "";
@@ -484,10 +662,16 @@ async function display() {
         requestedKey = key;
         clearTimeout(timer);
         timer = undefined;
-        const preloaded = nextPicture?.key === key ? nextPicture : undefined;
-        if (preloaded) nextPicture = undefined;
+        // A manual advance can overtake a full download. Start streaming immediately.
+        if (preloads.get(key)?.downloading) releasePreload(key);
+        const preloaded = preloads.get(key);
+        preloads.delete(key);
         let picture = await (preloaded ? preloaded.ready : decodePhoto(photo));
-        if (!picture && preloaded && version === renderVersion && !isVideo(photo)) picture = await decodePhoto(photo);
+        if (picture?.image.error) {
+            discardPicture(picture);
+            picture = undefined;
+        }
+        if (!picture && preloaded && version === renderVersion) picture = await decodePhoto(photo);
         if (version !== renderVersion) {
             if (picture) discardPicture(picture);
             return;
@@ -505,7 +689,7 @@ async function display() {
             return;
         }
         const previous = ui.photo;
-        stopVideo(previous);
+        resetPlayer();
         picture.image.id = previous.id;
         previous.replaceWith(picture.image);
         ui.photo = picture.image;
@@ -515,9 +699,12 @@ async function display() {
         displayedId = photo.id;
         if (picture.image instanceof HTMLVideoElement) {
             const video = picture.image;
-            video.onended = () => {
-                if (video === ui.photo && displayedId === current && playing && intervalSelect.value !== "0") move(1);
-            };
+            video.tabIndex = 0;
+            video.setAttribute("aria-label", "동영상 재생 도구 표시 또는 숨기기");
+            video.setAttribute("aria-controls", "video-controls");
+            video.ontimeupdate = updateProgress;
+            video.onvolumechange = updatePlayer;
+            video.onended = videoEnded;
             video.onerror = () => {
                 if (video === ui.photo && displayedId === current && !video.hidden) skipVideo(photo.id, key);
             };
@@ -530,9 +717,9 @@ async function display() {
     ui.position.textContent = `${sequence.indexOf(photo.id) + 1} / ${sequence.length}`;
     ui.filename.textContent = photo.name;
     rememberPlayback();
-    preloadNext();
     updateVideoPlayback();
     if (!timer) schedule();
+    preloadNext();
 }
 
 function move(step) {
@@ -548,7 +735,7 @@ function move(step) {
 
 function showAlbum(data, isOffline) {
     if (offline !== isOffline) {
-        releaseNextPicture();
+        releasePreloads();
         ui["offline-status"].textContent = isOffline ? "오프라인 · 기기에 저장한 사진 재생 중" : "";
     }
     offline = isOffline;
@@ -560,6 +747,7 @@ function showAlbum(data, isOffline) {
     arrange();
     ui.login.hidden = true;
     ui.album.hidden = false;
+    fitAppleViewport();
     if (displayedId && !sequence.includes(displayedId)) {
         clearPicture();
         ui.filename.textContent = "";
@@ -660,10 +848,9 @@ async function refresh() {
 
 ui.previous.onclick = () => move(-1);
 ui.next.onclick = () => move(1);
-ui.play.onclick = () => {
-    playing = !playing;
+ui["video-play"].onclick = ui.play.onclick = () => {
+    playing = !playing || (ui.photo instanceof HTMLVideoElement && ui.photo.ended);
     if (playing && ui.photo instanceof HTMLVideoElement && ui.photo.ended) ui.photo.currentTime = 0;
-    ui.play.textContent = playing ? "일시정지" : "재생";
     schedule();
     updateVideoPlayback();
     void updateScreenLock();
@@ -747,7 +934,6 @@ function setOfflinePreference(enabled) {
     cancelPhotoRequests();
     renderVersion++;
     requestedKey = "";
-    releaseNextPicture();
     ui["offline-status"].textContent = "";
     if (ui.album.hidden) return;
     if (offline) {

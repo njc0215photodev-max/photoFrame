@@ -11,8 +11,19 @@ button:disabled { cursor: default; opacity: .5; }
 :focus-visible { outline: 2px solid #edbc82; outline-offset: 3px; }
 form button { background: #edbc82; color: #21180f; font-weight: 650; }
 form button:hover { background: #f6d3a8; }
-main:has(#album:not([hidden])) { display: block; padding: 0; }
-#album { display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); height: 100vh; height: 100dvh; }
+html:has(#album:not([hidden])), body:has(#album:not([hidden])) {
+    overflow: hidden;
+    overscroll-behavior: none;
+}
+main:has(#album:not([hidden])) { display: block; min-height: 0; padding: 0; }
+#album {
+    position: absolute;
+    inset: 0 0 auto;
+    display: grid;
+    grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+    height: 100vh;
+    height: 100dvh;
+}
 #stage {
     position: relative;
     min-height: 0;
@@ -26,7 +37,51 @@ main:has(#album:not([hidden])) { display: block; padding: 0; }
     height: calc(100% - env(safe-area-inset-top));
     object-fit: contain;
 }
-#album.immersive { position: fixed; inset: 0; height: auto; }
+video#photo { cursor: pointer; }
+#video-controls {
+    position: absolute;
+    inset: auto max(8px, env(safe-area-inset-right)) 12px max(8px, env(safe-area-inset-left));
+    max-width: 620px;
+    margin-inline: auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 6px;
+    border: 1px solid #ffffff2b;
+    border-radius: 16px;
+    background: #151412eb;
+    box-shadow: 0 4px 18px #0004;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+}
+#video-controls button {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+}
+#video-controls button:active { background: #ffffff24; }
+#video-controls svg { width: 23px; height: 23px; fill: currentColor; }
+#video-controls .on .when-off, #video-controls button:not(.on) .when-on { display: none; }
+#video-seek {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    background: transparent;
+    accent-color: #edbc82;
+    cursor: pointer;
+    touch-action: none;
+}
+#album:has(#video-controls:not([hidden])) #play { display: none; }
+#album:has(#video-controls:not([hidden])) #offline-status { bottom: calc(100% + 72px); }
+#album.controls-hidden #video-controls { bottom: max(12px, env(safe-area-inset-bottom)); }
 #album.controls-hidden footer { display: none; }
 #close-fullscreen { position: absolute; z-index: 1; top: max(14px, env(safe-area-inset-top)); left: max(14px, env(safe-area-inset-left)); width: 48px; padding: 0; background: #151412e8; font-size: 30px; line-height: 1; }
 footer {
@@ -61,6 +116,18 @@ footer {
 #position { white-space: nowrap; color: #edbc82; font-variant-numeric: tabular-nums; }
 #filename { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #toggle-settings { display: none; }
+
+/* On tablets the temporary toolbar shares the photo area, including the home indicator inset. */
+@media (min-width: 641px) and (min-height: 641px) {
+    #album.auto-hide-controls footer {
+        position: absolute;
+        inset: auto 0 0;
+        background: #151412c9;
+    }
+    #album.auto-hide-controls:not(.controls-hidden) #video-controls {
+        bottom: calc(52px + max(4px, env(safe-area-inset-bottom)));
+    }
+}
 
 @media (max-width: 640px) {
     .controls { overflow: visible; }
