@@ -107,7 +107,9 @@ export default {
 
             const drive = new Drive(env.GOOGLE_DRIVE_FOLDER_ID, env.GOOGLE_SERVICE_ACCOUNT_JSON);
             if (file) return await drive.photo(file[1], url.searchParams.get("v"));
-            return json({ photos: await drive.list(), expires });
+            const tvMode = url.searchParams.get("tv") === "1"
+                || /\bweb[0o]s\b|\bLG Browser\b|\bWebAppManager\b/i.test(request.headers.get("User-Agent") ?? "");
+            return json({ photos: await drive.list(!tvMode), expires });
         } catch (error) {
             if (error instanceof DriveError) return json({ error: error.message }, error.status);
             return json({ error: "요청을 처리하지 못했습니다. 설정을 확인하거나 다시 시도해 주세요." }, 500);

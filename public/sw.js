@@ -1,4 +1,4 @@
-const shell = "photo-frame-shell-v10";
+const shell = "photo-frame-shell-v11";
 const assets = [
     "/", "/album.css", "/album.js", "/offline.js", "/album.webmanifest", "/icon-192.png", "/icon-512.png",
     "/heic.js", "/heic-worker.js", "/vendor/heic-to/decoder.js",

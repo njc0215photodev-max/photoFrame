@@ -83,7 +83,7 @@ export class Drive {
         return response;
     }
 
-    async list() {
+    async list(includeHeic = true) {
         const photos: Photo[] = [];
         let pageToken: string | undefined;
         do {
@@ -98,7 +98,7 @@ export class Drive {
             const page = await response.json<{ files?: Metadata[]; nextPageToken?: string }>();
             for (const photo of page.files ?? []) {
                 const mimeType = photoType(photo);
-                if (mimeType && photo.capabilities?.canDownload) {
+                if (mimeType && (includeHeic || !/^image\/hei[cf]/.test(mimeType)) && photo.capabilities?.canDownload) {
                     const { id, name, version, createdTime } = photo;
                     photos.push({ id, name, mimeType, version, createdTime });
                 }

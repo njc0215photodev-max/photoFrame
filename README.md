@@ -23,4 +23,4 @@ Cloudflare에서 운영할 때는 해당 계정의 Worker에 네 가지 값을 [
 
 HEIC을 직접 표시할 수 없는 브라우저에서는 [heic-to 1.6.7](https://github.com/hoppergee/heic-to/tree/78345a3fcdb4a1d70d513fce2646aeff0127f7ba)를 사용해 기기에서 JPEG로 변환합니다. Wrangler가 개발 서버 시작과 배포 전에 라이브러리와 라이선스를 `public/vendor/heic-to/`에 복사합니다. 배포된 사이트에서 `/vendor/heic-to/LICENSE.txt`로 라이선스를 확인할 수 있습니다.
 
-LG webOS TV에서는 재생이 멈추는 것을 방지하기 위해 HEIC과 HEIF 사진을 재생 목록과 오프라인 저장 대상에서 제외합니다.
+LG webOS TV에서는 재생이 멈추는 것을 방지하기 위해 HEIC과 HEIF 사진을 재생 목록과 오프라인 저장 대상에서 제외합니다. 적용되지 않는 TV 브라우저에서는 앨범 주소 뒤에 `?tv=1`을 붙여 TV 모드로 열 수 있습니다.

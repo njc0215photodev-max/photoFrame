@@ -7,7 +7,8 @@ const ui = Object.fromEntries(
 const storageKey = "photo-frame-playback";
 const logoutKey = "photo-frame-pending-logout";
 const offlineKey = "photo-frame-offline-enabled";
-const webOs = /\bweb[0o]s\b|\bLG Browser\b/i.test(navigator.userAgent);
+const tvMode = new URLSearchParams(location.search).get("tv") === "1"
+    || /\bweb[0o]s\b|\bLG Browser\b|\bWebAppManager\b/i.test(navigator.userAgent);
 let saved = {};
 let offlineEnabled = false;
 try {
@@ -233,7 +234,7 @@ async function decodePhoto(photo) {
         try {
             await image.decode();
         } catch (error) {
-            if (webOs || !isHeicPhoto(photo)) throw error;
+            if (tvMode || !isHeicPhoto(photo)) throw error;
             signal.throwIfAborted();
             const jpeg = await decodeHeic(blob);
             signal.throwIfAborted();
@@ -362,7 +363,7 @@ function showAlbum(data, isOffline) {
         ui["offline-status"].textContent = isOffline ? "오프라인 · 기기에 저장한 사진 재생 중" : "";
     }
     offline = isOffline;
-    photos = webOs ? data.photos.filter(photo => !isHeicPhoto(photo)) : data.photos;
+    photos = tvMode ? data.photos.filter(photo => !isHeicPhoto(photo)) : data.photos;
     albumData = photos === data.photos ? data : { ...data, photos };
     arrange();
     ui.login.hidden = true;
@@ -384,7 +385,7 @@ async function refresh() {
             await finishLogout();
             return;
         }
-        const response = await fetch("/api/photos", { cache: "no-store" }).catch(() => null);
+        const response = await fetch(tvMode ? "/api/photos?tv=1" : "/api/photos", { cache: "no-store" }).catch(() => null);
         if (requestSession !== session) return;
         if (!response) {
             const savedData = offlineEnabled ? await savedList().catch(() => null) : null;
