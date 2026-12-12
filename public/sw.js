@@ -1,4 +1,4 @@
-const shell = "photo-frame-shell-v5";
+const shell = "photo-frame-shell-v7";
 const assets = ["/", "/album.css", "/album.js", "/offline.js", "/album.webmanifest", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", event => {

@@ -57,6 +57,40 @@ async function finishLogout() {
 
 const closeFullscreen = ui["close-fullscreen"];
 const openFullscreen = ui["open-fullscreen"];
+const footer = ui.album.querySelector("footer");
+const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+let controlsTimer;
+
+function showControls() {
+    if (!standalone || immersive || ui.album.hidden) return;
+    clearTimeout(controlsTimer);
+    ui.album.classList.remove("controls-hidden");
+    if (ui.photo.hidden || !photos.length) return;
+    controlsTimer = setTimeout(() => {
+        if (!footer.querySelector(":focus-visible")) ui.album.classList.add("controls-hidden");
+    }, 4000);
+}
+
+if (standalone) {
+    ui.album.classList.add("standalone");
+    ui.stage.addEventListener("click", () => {
+        if (immersive || ui.photo.hidden || !photos.length) return;
+        if (ui.album.classList.contains("controls-hidden")) {
+            showControls();
+        } else {
+            clearTimeout(controlsTimer);
+            ui.album.classList.add("controls-hidden");
+        }
+    });
+    footer.addEventListener("pointerdown", showControls);
+    ui.album.addEventListener("pointermove", event => {
+        if (event.pointerType === "mouse" && !ui.album.classList.contains("controls-hidden")) showControls();
+    });
+    footer.addEventListener("focusout", () => {
+        if (!ui.album.classList.contains("controls-hidden")) showControls();
+    });
+    document.addEventListener("keydown", showControls);
+}
 
 function revealClose() {
     if (!immersive) return;
@@ -82,6 +116,7 @@ function leaveFullscreen(restoreFocus = false) {
     closeFullscreen.hidden = true;
     ui.album.classList.remove("immersive");
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    showControls();
     if (restoreFocus) openFullscreen.focus({ preventScroll: true });
 }
 
@@ -105,6 +140,8 @@ document.addEventListener("fullscreenchange", () => {
         return;
     }
     immersive = true;
+    clearTimeout(controlsTimer);
+    ui.album.classList.remove("controls-hidden");
     ui.album.classList.add("immersive");
     revealClose();
 });
@@ -124,6 +161,8 @@ function cancelPhotoRequests() {
 function showLogin(message = "") {
     cancelPhotoRequests();
     leaveFullscreen();
+    clearTimeout(controlsTimer);
+    ui.album.classList.remove("controls-hidden");
     photos = [];
     sequence = [];
     clearPicture();
@@ -237,6 +276,7 @@ async function display() {
     ui.previous.disabled = ui.next.disabled = sequence.length < 2;
     if (!photo) {
         clearPicture();
+        showControls();
         ui.position.textContent = "";
         ui.filename.textContent = "";
         return;
@@ -273,6 +313,7 @@ async function display() {
         clearPictureUrl();
         pictureUrl = picture.url;
         displayedKey = key;
+        if (previous.hidden) showControls();
     }
     ui.position.textContent = `${sequence.indexOf(photo.id) + 1} / ${sequence.length}`;
     ui.filename.textContent = photo.name;

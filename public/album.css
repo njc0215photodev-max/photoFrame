@@ -18,6 +18,7 @@ main:has(#album:not([hidden])) { display: block; padding: 0; }
     min-height: 0;
     background: #0d0c0b;
 }
+#album.standalone #stage { touch-action: manipulation; }
 #photo {
     position: absolute;
     inset: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
@@ -26,8 +27,8 @@ main:has(#album:not([hidden])) { display: block; padding: 0; }
     object-fit: contain;
 }
 #album.immersive { position: fixed; inset: 0; height: auto; grid-template-rows: minmax(0, 1fr); }
-#album.immersive footer { display: none; }
-#album.immersive #photo {
+#album.immersive footer, #album.controls-hidden footer { display: none; }
+#album.immersive #photo, #album.controls-hidden #photo {
     bottom: env(safe-area-inset-bottom);
     height: calc(100% - env(safe-area-inset-top) - env(safe-area-inset-bottom));
 }
