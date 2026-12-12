@@ -8,6 +8,7 @@ const supportedTypes = new Set([
 ]);
 const supportedVideos = new Set(["video/mp4", "video/quicktime"]);
 const maxVideoDuration = 30_000;
+const maxVideoBytes = 64 * 1024 * 1024;
 
 type Photo = { id: string; name: string; mimeType: string; version: string; createdTime: string; size?: string };
 type Metadata = Photo & {
@@ -17,11 +18,15 @@ type Metadata = Photo & {
     videoMediaMetadata?: { durationMillis?: string };
 };
 
-function mediaType({ mimeType, name, videoMediaMetadata }: Metadata) {
+function mediaType({ mimeType, name, size, videoMediaMetadata }: Metadata) {
     if (supportedTypes.has(mimeType)) return mimeType;
     if (mimeType === "application/octet-stream" && /\.hei[cf]$/i.test(name)) return "image/heic";
+
+    // Drive can omit metadata while processing a new video. Check again on the next sync.
     const duration = Number(videoMediaMetadata?.durationMillis);
-    if (!(duration > 0 && duration <= maxVideoDuration)) return null;
+    const bytes = Number(size);
+    if (!Number.isSafeInteger(duration) || duration <= 0 || duration > maxVideoDuration
+        || !Number.isSafeInteger(bytes) || bytes <= 0 || bytes > maxVideoBytes) return null;
     if (supportedVideos.has(mimeType)) return mimeType;
     if (mimeType === "application/octet-stream" && /\.mov$/i.test(name)) return "video/quicktime";
     if (mimeType === "application/octet-stream" && /\.mp4$/i.test(name)) return "video/mp4";
@@ -127,7 +132,7 @@ export class Drive {
     async photo(id: string, version: string | null, requestedRange: string | null) {
         const file = "/" + id;
         const metadata = await this.get(file, {
-            fields: "name,mimeType,parents,trashed,version,capabilities/canDownload,videoMediaMetadata/durationMillis",
+            fields: "name,mimeType,parents,trashed,version,size,capabilities/canDownload,videoMediaMetadata/durationMillis",
         });
         const photo = await metadata.json<Metadata>();
         const mimeType = mediaType(photo);

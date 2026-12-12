@@ -741,7 +741,11 @@ function showAlbum(data, isOffline) {
     offline = isOffline;
     photos = data.photos.filter(photo => {
         if (tvMode && isHeicPhoto(photo)) return false;
-        return !isVideo(photo) || (!unusableVideos.has(photoUrl(photo)) && canPlayVideo(photo));
+        if (!isVideo(photo)) return true;
+        // Older offline lists can include clips larger than the current per-file limit.
+        const size = Number(photo.size);
+        return Number.isSafeInteger(size) && size > 0 && size <= videoPreloadBudget
+            && !unusableVideos.has(photoUrl(photo)) && canPlayVideo(photo);
     });
     albumData = photos === data.photos ? data : { ...data, photos };
     arrange();
