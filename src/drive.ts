@@ -2,10 +2,19 @@ import { importPKCS8, SignJWT } from "jose";
 
 const tokenUrl = "https://oauth2.googleapis.com/token";
 const filesUrl = "https://www.googleapis.com/drive/v3/files";
-const supportedTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "image/avif", "image/bmp"]);
+const supportedTypes = new Set([
+    "image/jpeg", "image/png", "image/webp", "image/gif", "image/avif", "image/bmp",
+    "image/heic", "image/heif", "image/heic-sequence", "image/heif-sequence",
+]);
 
-type Photo = { id: string; name: string; mimeType: string; version: string };
+type Photo = { id: string; name: string; mimeType: string; version: string; createdTime: string };
 type Metadata = Photo & { parents?: string[]; trashed?: boolean; capabilities?: { canDownload?: boolean } };
+
+function photoType({ mimeType, name }: Pick<Photo, "mimeType" | "name">) {
+    if (supportedTypes.has(mimeType)) return mimeType;
+    if (mimeType === "application/octet-stream" && /\.hei[cf]$/i.test(name)) return "image/heic";
+    return null;
+}
 
 let credentials: string | undefined;
 let token: { value: string; expires: number } | undefined;
@@ -79,16 +88,20 @@ export class Drive {
         let pageToken: string | undefined;
         do {
             const response = await this.get("", {
-                q: `'${this.folder}' in parents and trashed = false and mimeType contains 'image/'`,
-                fields: "nextPageToken,files(id,name,mimeType,version,capabilities/canDownload)",
-                orderBy: "name",
+                q: `'${this.folder}' in parents and trashed = false and (mimeType contains 'image/' or mimeType = 'application/octet-stream')`,
+                fields: "nextPageToken,files(id,name,mimeType,version,createdTime,capabilities/canDownload)",
+                orderBy: "createdTime desc,name",
                 pageSize: "100",
                 includeItemsFromAllDrives: "true",
                 ...(pageToken ? { pageToken } : {}),
             });
             const page = await response.json<{ files?: Metadata[]; nextPageToken?: string }>();
-            for (const { id, name, mimeType, version, capabilities } of page.files ?? []) {
-                if (supportedTypes.has(mimeType) && capabilities?.canDownload) photos.push({ id, name, mimeType, version });
+            for (const photo of page.files ?? []) {
+                const mimeType = photoType(photo);
+                if (mimeType && photo.capabilities?.canDownload) {
+                    const { id, name, version, createdTime } = photo;
+                    photos.push({ id, name, mimeType, version, createdTime });
+                }
             }
             pageToken = page.nextPageToken;
         } while (pageToken && photos.length < 500);
@@ -97,9 +110,10 @@ export class Drive {
 
     async photo(id: string, version: string | null) {
         const file = "/" + id;
-        const metadata = await this.get(file, { fields: "mimeType,parents,trashed,version,capabilities/canDownload" });
+        const metadata = await this.get(file, { fields: "name,mimeType,parents,trashed,version,capabilities/canDownload" });
         const photo = await metadata.json<Metadata>();
-        if (photo.trashed || !photo.parents?.includes(this.folder) || !supportedTypes.has(photo.mimeType)
+        const mimeType = photoType(photo);
+        if (photo.trashed || !photo.parents?.includes(this.folder) || !mimeType
             || !photo.capabilities?.canDownload) {
             throw new DriveError("사진을 찾을 수 없습니다.", 404);
         }
@@ -107,7 +121,7 @@ export class Drive {
         const media = await this.get(file, { alt: "media" });
         return new Response(media.body, {
             headers: {
-                "Content-Type": photo.mimeType,
+                "Content-Type": mimeType,
                 "Cache-Control": "no-store",
                 "X-Content-Type-Options": "nosniff",
                 "Cross-Origin-Resource-Policy": "same-origin",

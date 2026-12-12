@@ -1,4 +1,5 @@
 import { clearSavedPhotos, offlineReady, offlineSupported, photoUrl, readPhoto, rememberList, savedList } from "./offline.js";
+import { decodeHeic, isHeicPhoto, stopHeicDecoding } from "./heic.js";
 
 const ui = Object.fromEntries(
     [...document.querySelectorAll("[id]")].map(element => [element.id, element]),
@@ -6,6 +7,7 @@ const ui = Object.fromEntries(
 const storageKey = "photo-frame-playback";
 const logoutKey = "photo-frame-pending-logout";
 const offlineKey = "photo-frame-offline-enabled";
+const webOs = /\bweb[0o]s\b|\bLG Browser\b/i.test(navigator.userAgent);
 let saved = {};
 let offlineEnabled = false;
 try {
@@ -17,7 +19,7 @@ try { offlineEnabled = offlineSupported && localStorage.getItem(offlineKey) === 
 const offlineToggle = ui["offline-enabled"];
 offlineToggle.checked = offlineEnabled;
 ui["offline-setting"].hidden = !offlineSupported;
-ui.order.value = saved.order === "random" ? "random" : "name";
+ui.order.value = ["oldest", "random"].includes(saved.order) ? saved.order : "newest";
 let photos = [];
 let sequence = [];
 let current = typeof saved.photo === "string" ? saved.photo : "";
@@ -153,6 +155,7 @@ function status(message = "", retry = false) {
 
 function cancelPhotoRequests() {
     albumController.abort();
+    stopHeicDecoding();
     albumController = new AbortController();
     photoRequests.clear();
     syncing = undefined;
@@ -218,6 +221,7 @@ function getPhoto(photo) {
 }
 
 async function decodePhoto(photo) {
+    const signal = albumController.signal;
     let url;
     try {
         const { blob } = await getPhoto(photo);
@@ -226,7 +230,18 @@ async function decodePhoto(photo) {
         const image = new Image();
         image.alt = "";
         image.src = url;
-        await image.decode();
+        try {
+            await image.decode();
+        } catch (error) {
+            if (webOs || !isHeicPhoto(photo)) throw error;
+            signal.throwIfAborted();
+            const jpeg = await decodeHeic(blob);
+            signal.throwIfAborted();
+            URL.revokeObjectURL(url);
+            url = URL.createObjectURL(jpeg);
+            image.src = url;
+            await image.decode();
+        }
         return { image, url };
     } catch {
         if (url) URL.revokeObjectURL(url);
@@ -249,8 +264,12 @@ function preloadNext() {
 }
 
 function arrange() {
-    if (ui.order.value === "name") {
-        sequence = photos.map(photo => photo.id);
+    if (ui.order.value !== "random") {
+        const direction = ui.order.value === "oldest" ? 1 : -1;
+        sequence = photos.map(photo => ({ photo, time: Date.parse(photo.createdTime) || 0 }))
+            .sort((a, b) => direction * (a.time - b.time)
+                || a.photo.name.localeCompare(b.photo.name) || a.photo.id.localeCompare(b.photo.id))
+            .map(({ photo }) => photo.id);
         return;
     }
     const available = new Set(photos.map(photo => photo.id));
@@ -343,12 +362,15 @@ function showAlbum(data, isOffline) {
         ui["offline-status"].textContent = isOffline ? "오프라인 · 기기에 저장한 사진 재생 중" : "";
     }
     offline = isOffline;
-    albumData = data;
-    photos = data.photos;
+    photos = webOs ? data.photos.filter(photo => !isHeicPhoto(photo)) : data.photos;
+    albumData = photos === data.photos ? data : { ...data, photos };
     arrange();
     ui.login.hidden = true;
     ui.album.hidden = false;
-    status(photos.length ? "" : "Drive 폴더에 재생할 수 있는 사진이 없습니다.");
+    if (photos.length) status();
+    else status(data.photos.length
+        ? "이 TV에서 재생할 수 있는 사진이 없습니다. HEIC·HEIF 사진은 건너뜁니다."
+        : "Drive 폴더에 재생할 수 있는 사진이 없습니다.");
     display();
 }
 
@@ -390,7 +412,7 @@ async function refresh() {
         if (requestSession !== session) return;
         if (!response.ok) throw new Error(data.error);
         showAlbum(data, false);
-        void syncOfflinePhotos(data);
+        void syncOfflinePhotos(albumData);
     } catch (error) {
         if (requestSession === session) status(error.message || "사진 목록을 불러오지 못했습니다.", true);
     } finally {
@@ -509,9 +531,12 @@ ui.logout.onclick = async () => {
     }
 };
 
-setInterval(() => {
-    if (!ui.album.hidden) void refresh();
-}, 5 * 60_000);
+function refreshOpenAlbum() {
+    if (!ui.album.hidden && document.visibilityState === "visible") void refresh();
+}
+
+setInterval(refreshOpenAlbum, 90_000);
+document.addEventListener("visibilitychange", refreshOpenAlbum);
 window.addEventListener("online", () => { if (ui.login.hidden || pendingLogout) void refresh(); });
 window.addEventListener("offline", () => { if (ui.login.hidden) void refresh(); });
 window.addEventListener("storage", event => {

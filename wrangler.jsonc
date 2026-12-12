@@ -7,6 +7,9 @@
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "photo-frame",
 	"compatibility_date": "2026-12-08",
+	"build": {
+		"command": "node scripts/prepare-heic.cjs"
+	},
 	"assets": {
 		"directory": "./public/",
 		"binding": "ASSETS",
