@@ -1,0 +1,488 @@
+import { clearSavedPhotos, offlineReady, offlineSupported, photoUrl, readPhoto, rememberList, savedList } from "./offline.js";
+
+const ui = Object.fromEntries(
+    [...document.querySelectorAll("[id]")].map(element => [element.id, element]),
+);
+const storageKey = "photo-frame-playback";
+const logoutKey = "photo-frame-pending-logout";
+const offlineKey = "photo-frame-offline-enabled";
+let saved = {};
+let offlineEnabled = false;
+try {
+    saved = JSON.parse(localStorage.getItem(storageKey)) || {};
+} catch {
+    // Playback still works when browser storage is unavailable.
+}
+try { offlineEnabled = offlineSupported && localStorage.getItem(offlineKey) === "1"; } catch {}
+const offlineToggle = ui["offline-enabled"];
+offlineToggle.checked = offlineEnabled;
+ui["offline-setting"].hidden = !offlineSupported;
+ui.order.value = saved.order === "random" ? "random" : "name";
+let photos = [];
+let sequence = [];
+let current = typeof saved.photo === "string" ? saved.photo : "";
+let playing = true;
+let refreshing = false;
+let session = 0;
+let timer;
+let displayedKey = "";
+let requestedKey = "";
+let renderVersion = 0;
+let nextPicture;
+let albumController = new AbortController();
+const photoRequests = new Map();
+let immersive = false;
+let closeTimer;
+let offline = false;
+let albumData;
+let syncing;
+let pictureUrl;
+let pendingLogout = false;
+try { pendingLogout = localStorage.getItem(logoutKey) === "1"; } catch {}
+
+function setPendingLogout(value) {
+    pendingLogout = value;
+    try {
+        if (value) localStorage.setItem(logoutKey, "1");
+        else localStorage.removeItem(logoutKey);
+    } catch {}
+}
+
+async function finishLogout() {
+    if (!pendingLogout) return;
+    const response = await fetch("/api/logout", { method: "POST" });
+    if (!response.ok) throw new Error("로그아웃을 완료하지 못했습니다.");
+    setPendingLogout(false);
+}
+
+const closeFullscreen = ui["close-fullscreen"];
+const openFullscreen = ui["open-fullscreen"];
+
+function revealClose() {
+    if (!immersive) return;
+    closeFullscreen.hidden = false;
+    clearTimeout(closeTimer);
+    closeTimer = setTimeout(() => {
+        if (document.activeElement !== closeFullscreen) closeFullscreen.hidden = true;
+    }, 3000);
+}
+
+async function enterFullscreen() {
+    try {
+        await document.documentElement.requestFullscreen();
+    } catch {
+        status("이 브라우저에서는 전체 화면으로 전환할 수 없습니다.");
+    }
+}
+
+function leaveFullscreen(restoreFocus = false) {
+    if (!immersive) return;
+    immersive = false;
+    clearTimeout(closeTimer);
+    closeFullscreen.hidden = true;
+    ui.album.classList.remove("immersive");
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    if (restoreFocus) openFullscreen.focus({ preventScroll: true });
+}
+
+openFullscreen.onclick = enterFullscreen;
+closeFullscreen.onclick = () => leaveFullscreen(true);
+closeFullscreen.onblur = revealClose;
+ui.album.addEventListener("pointermove", revealClose);
+ui.album.addEventListener("pointerdown", revealClose);
+document.addEventListener("keydown", event => {
+    if (!immersive) return;
+    if (event.key === "Escape") leaveFullscreen(true);
+    else revealClose();
+});
+document.addEventListener("fullscreenchange", () => {
+    if (!document.fullscreenElement) {
+        leaveFullscreen(true);
+        return;
+    }
+    if (ui.album.hidden) {
+        void document.exitFullscreen().catch(() => {});
+        return;
+    }
+    immersive = true;
+    ui.album.classList.add("immersive");
+    revealClose();
+});
+
+function status(message = "", retry = false) {
+    ui.status.textContent = message;
+    ui.retry.hidden = !retry;
+}
+
+function cancelPhotoRequests() {
+    albumController.abort();
+    albumController = new AbortController();
+    photoRequests.clear();
+    syncing = undefined;
+}
+
+function showLogin(message = "") {
+    cancelPhotoRequests();
+    leaveFullscreen();
+    photos = [];
+    sequence = [];
+    clearPicture();
+    ui.album.hidden = true;
+    ui.password.value = "";
+    ui.login.hidden = false;
+    ui["offline-status"].textContent = "";
+    status(message);
+}
+
+function clearPictureUrl() {
+    if (pictureUrl) URL.revokeObjectURL(pictureUrl);
+    pictureUrl = undefined;
+}
+
+function releaseNextPicture() {
+    const previous = nextPicture;
+    nextPicture = undefined;
+    if (previous) void previous.ready.then(picture => {
+        if (picture) URL.revokeObjectURL(picture.url);
+    });
+}
+
+function clearPicture() {
+    renderVersion++;
+    clearTimeout(timer);
+    timer = undefined;
+    releaseNextPicture();
+    ui.photo.removeAttribute("src");
+    clearPictureUrl();
+    ui.photo.hidden = true;
+    displayedKey = "";
+    requestedKey = "";
+}
+
+function getPhoto(photo) {
+    const key = photoUrl(photo);
+    let pending = photoRequests.get(key);
+    if (!pending) {
+        const signal = albumController.signal;
+        pending = readPhoto(photo, { signal, online: !offline, persist: offlineEnabled }).then(async result => {
+            if (result.signedOut && !signal.aborted) {
+                showLogin("로그인 기간이 끝났습니다. 다시 로그인해 주세요.");
+                await clearSavedPhotos().catch(() => {});
+            }
+            return result;
+        }).finally(() => {
+            if (photoRequests.get(key) === pending) photoRequests.delete(key);
+        });
+        photoRequests.set(key, pending);
+    }
+    return pending;
+}
+
+async function decodePhoto(photo) {
+    let url;
+    try {
+        const { blob } = await getPhoto(photo);
+        if (!blob) return;
+        url = URL.createObjectURL(blob);
+        const image = new Image();
+        image.alt = "";
+        image.src = url;
+        await image.decode();
+        return { image, url };
+    } catch {
+        if (url) URL.revokeObjectURL(url);
+    }
+}
+
+function photoAt(step) {
+    if (!sequence.length) return;
+    const index = Math.max(0, sequence.indexOf(current));
+    const id = sequence[(index + step + sequence.length) % sequence.length];
+    return photos.find(photo => photo.id === id);
+}
+
+function preloadNext() {
+    const photo = sequence.length > 1 && photoAt(1);
+    const key = photo && photoUrl(photo);
+    if (nextPicture?.key === key) return;
+    releaseNextPicture();
+    if (photo) nextPicture = { key, ready: decodePhoto(photo) };
+}
+
+function arrange() {
+    if (ui.order.value === "name") {
+        sequence = photos.map(photo => photo.id);
+        return;
+    }
+    const available = new Set(photos.map(photo => photo.id));
+    sequence = sequence.filter(id => available.delete(id));
+    for (const id of available) {
+        const index = Math.floor(Math.random() * (sequence.length + 1));
+        sequence.splice(index, 0, id);
+    }
+}
+
+function schedule() {
+    clearTimeout(timer);
+    timer = undefined;
+    if (playing && sequence.length > 1 && !requestedKey) timer = setTimeout(() => {
+        timer = undefined;
+        move(1);
+    }, 10_000);
+}
+
+async function display() {
+    const index = Math.max(0, sequence.indexOf(current));
+    const photo = photos.find(item => item.id === sequence[index]);
+    ui.previous.disabled = ui.next.disabled = sequence.length < 2;
+    if (!photo) {
+        clearPicture();
+        ui.position.textContent = "";
+        ui.filename.textContent = "";
+        return;
+    }
+
+    current = photo.id;
+    const key = photoUrl(photo);
+    if (key === requestedKey) return;
+    const version = ++renderVersion;
+    requestedKey = "";
+    if (key !== displayedKey) {
+        requestedKey = key;
+        clearTimeout(timer);
+        timer = undefined;
+        const preloaded = nextPicture?.key === key ? nextPicture : undefined;
+        if (preloaded) nextPicture = undefined;
+        let picture = await (preloaded ? preloaded.ready : decodePhoto(photo));
+        if (!picture && preloaded && version === renderVersion) picture = await decodePhoto(photo);
+        if (version !== renderVersion) {
+            if (picture) URL.revokeObjectURL(picture.url);
+            return;
+        }
+        requestedKey = "";
+        if (!picture) {
+            status("사진을 열 수 없습니다. 연결을 확인하거나 다음 사진으로 이동해 주세요.", true);
+            preloadNext();
+            schedule();
+            return;
+        }
+        const previous = ui.photo;
+        picture.image.id = previous.id;
+        previous.replaceWith(picture.image);
+        ui.photo = picture.image;
+        clearPictureUrl();
+        pictureUrl = picture.url;
+        displayedKey = key;
+    }
+    ui.position.textContent = `${sequence.indexOf(photo.id) + 1} / ${sequence.length}`;
+    ui.filename.textContent = photo.name;
+    try {
+        localStorage.setItem(storageKey, JSON.stringify({ photo: current, order: ui.order.value }));
+    } catch {
+        // A private browsing session may disallow persistent storage.
+    }
+    preloadNext();
+    if (!timer) schedule();
+}
+
+function move(step) {
+    if (offline && Date.now() >= albumData.expires * 1000) {
+        void clearSavedPhotos().catch(() => {});
+        return showLogin("오프라인 이용 기간이 끝났습니다. 인터넷에 연결해 다시 로그인해 주세요.");
+    }
+    if (sequence.length < 2) return;
+    current = sequence[(sequence.indexOf(current) + step + sequence.length) % sequence.length];
+    status();
+    display();
+}
+
+function showAlbum(data, isOffline) {
+    if (offline !== isOffline) {
+        releaseNextPicture();
+        ui["offline-status"].textContent = isOffline ? "오프라인 · 기기에 저장한 사진 재생 중" : "";
+    }
+    offline = isOffline;
+    albumData = data;
+    photos = data.photos;
+    arrange();
+    ui.login.hidden = true;
+    ui.album.hidden = false;
+    status(photos.length ? "" : "Drive 폴더에 재생할 수 있는 사진이 없습니다.");
+    display();
+}
+
+async function refresh() {
+    if (refreshing) return;
+    refreshing = true;
+    const requestSession = session;
+    try {
+        if (pendingLogout) {
+            showLogin();
+            await finishLogout();
+            return;
+        }
+        const response = await fetch("/api/photos", { cache: "no-store" }).catch(() => null);
+        if (requestSession !== session) return;
+        if (!response) {
+            const savedData = offlineEnabled ? await savedList().catch(() => null) : null;
+            if (requestSession !== session) return;
+            const data = offlineEnabled ? savedData : null;
+            if (data && Date.now() >= data.expires * 1000) {
+                showLogin("오프라인 이용 기간이 끝났습니다. 인터넷에 연결해 다시 로그인해 주세요.");
+                await clearSavedPhotos().catch(() => {});
+                return;
+            }
+            if (data?.photos.length) return showAlbum(data, true);
+            if (!ui.album.hidden) {
+                showAlbum({ ...albumData, photos: [] }, true);
+                ui["offline-status"].textContent = offlineEnabled ? "오프라인에서 재생할 수 있는 사진이 없습니다." : "";
+            }
+            return status(offlineEnabled ? "인터넷에 연결하거나 기기에 사진을 저장한 뒤 이용해 주세요."
+                : "인터넷에 연결해 주세요. 오프라인 저장 옵션이 꺼져 있습니다.", true);
+        }
+        if (response.status === 401) {
+            showLogin();
+            await clearSavedPhotos().catch(() => {});
+            return;
+        }
+        const data = await response.json();
+        if (requestSession !== session) return;
+        if (!response.ok) throw new Error(data.error);
+        showAlbum(data, false);
+        void syncOfflinePhotos(data);
+    } catch (error) {
+        if (requestSession === session) status(error.message || "사진 목록을 불러오지 못했습니다.", true);
+    } finally {
+        if (requestSession === session) refreshing = false;
+    }
+}
+
+ui.previous.onclick = () => move(-1);
+ui.next.onclick = () => move(1);
+ui.play.onclick = () => {
+    playing = !playing;
+    ui.play.textContent = playing ? "일시정지" : "재생";
+    schedule();
+};
+ui.order.onchange = () => {
+    sequence = [];
+    arrange();
+    display();
+};
+ui.retry.onclick = () => refresh();
+
+async function syncOfflinePhotos(data) {
+    if (syncing || offline || !offlineEnabled) return;
+    const signal = albumController.signal;
+    syncing = signal;
+    const feedback = ui["offline-status"];
+    try {
+        if (!await offlineReady) throw new Error();
+        signal.throwIfAborted();
+        const keys = await rememberList(data, signal);
+        const missing = new Set(data.photos.filter(photo => !keys.has(new URL(photoUrl(photo), location.origin).href)));
+        let stored = data.photos.length - missing.size;
+        while (missing.size) {
+            if (signal.aborted || offline || albumData !== data) return;
+            feedback.textContent = `오프라인 저장 중 · ${stored} / ${data.photos.length}장`;
+            const next = photoAt(1);
+            const photo = missing.has(next) ? next : missing.values().next().value;
+            missing.delete(photo);
+            const result = await getPhoto(photo).catch(() => ({}));
+            if (signal.aborted || offline || albumData !== data) return;
+            if (result.full) {
+                feedback.textContent = `저장 공간이 부족합니다. ${stored}장 저장됨`;
+                return;
+            }
+            if (result.stored) stored++;
+        }
+        feedback.textContent = !stored && !data.photos.length ? "" : stored === data.photos.length
+            ? `${stored}장 오프라인 저장 완료`
+            : `${stored} / ${data.photos.length}장 저장됨 · 다음 목록 갱신 때 다시 시도합니다.`;
+    } catch {
+        if (!signal.aborted && !offline) feedback.textContent = "오프라인 저장을 완료하지 못했습니다.";
+    } finally {
+        if (syncing === signal) {
+            syncing = undefined;
+            if (!offline && albumData !== data) void syncOfflinePhotos(albumData);
+        }
+    }
+}
+
+function setOfflinePreference(enabled) {
+    if (offlineEnabled === enabled) return;
+    offlineEnabled = enabled;
+    offlineToggle.checked = enabled;
+    cancelPhotoRequests();
+    renderVersion++;
+    requestedKey = "";
+    releaseNextPicture();
+    ui["offline-status"].textContent = "";
+    if (ui.album.hidden) return;
+    if (offline) {
+        if (!enabled) clearPicture();
+        void refresh();
+    } else {
+        void display();
+        if (enabled) void syncOfflinePhotos(albumData);
+    }
+}
+
+offlineToggle.onchange = () => {
+    const enabled = offlineToggle.checked;
+    try { localStorage.setItem(offlineKey, enabled ? "1" : "0"); } catch {}
+    setOfflinePreference(enabled);
+};
+
+ui["login-form"].onsubmit = async event => {
+    event.preventDefault();
+    const button = event.currentTarget.querySelector("button");
+    button.disabled = true;
+    status();
+    try {
+        await finishLogout();
+        const response = await fetch("/api/login", { method: "POST", body: ui.password.value });
+        if (!response.ok) throw new Error((await response.json()).error);
+        await refresh();
+        ui.password.value = "";
+    } catch (error) {
+        status(error.message || "로그인에 실패했습니다.");
+    } finally {
+        button.disabled = false;
+    }
+};
+
+ui.logout.onclick = async () => {
+    ui.logout.disabled = true;
+    try {
+        session++;
+        refreshing = false;
+        setPendingLogout(true);
+        showLogin();
+        await clearSavedPhotos().catch(() => {});
+        await finishLogout();
+    } catch {
+        status("이 기기에서 로그아웃했습니다. 인터넷에 연결하면 서버 로그아웃을 완료합니다.");
+    } finally {
+        ui.logout.disabled = false;
+    }
+};
+
+setInterval(() => {
+    if (!ui.album.hidden) void refresh();
+}, 5 * 60_000);
+window.addEventListener("online", () => { if (ui.login.hidden || pendingLogout) void refresh(); });
+window.addEventListener("offline", () => { if (ui.login.hidden) void refresh(); });
+window.addEventListener("storage", event => {
+    if (event.key === offlineKey) {
+        setOfflinePreference(offlineSupported && event.newValue === "1");
+        return;
+    }
+    if (event.key !== logoutKey || event.newValue !== "1") return;
+    pendingLogout = true;
+    session++;
+    refreshing = false;
+    showLogin();
+});
+void refresh();
+

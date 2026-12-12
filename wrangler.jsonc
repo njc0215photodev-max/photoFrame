@@ -3,13 +3,18 @@
  * https://developers.cloudflare.com/workers/wrangler/configuration/
  */
 {
+	"main": "./src/index.ts",
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "photo-frame",
 	"compatibility_date": "2026-12-08",
 	"assets": {
-		// The path to the directory containing the `index.html` file to be served at `/`
-		"directory": "./public"
+		"directory": "./public/",
+		"binding": "ASSETS",
+		"run_worker_first": ["/api/*"]
 	},
+	"ratelimits": [
+		{ "name": "LOGIN_LIMITER", "namespace_id": "1001", "simple": { "limit": 15, "period": 60 } }
+	],
 	"observability": {
 		"enabled": true
 	},

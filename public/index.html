@@ -1,12 +1,46 @@
 <!doctype html>
-<html lang="en">
-	<head>
-		<meta charset="UTF-8" />
-		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-		<title>Hello, World!</title>
-	</head>
-	<body>
-		<h1 id="heading">Hello, World!</h1>
-		<p>This page comes from a static asset stored at `public/index.html` as configured in `wrangler.jsonc`.</p>
-	</body>
+<html lang="ko">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="color-scheme" content="dark">
+    <meta name="theme-color" content="#151412">
+    <title>가족 사진첩</title>
+    <link rel="manifest" href="/album.webmanifest">
+    <link rel="apple-touch-icon" href="/icon-192.png">
+    <link rel="stylesheet" href="/album.css">
+    <script type="module" src="/album.js"></script>
+</head>
+<body>
+    <main>
+        <section id="login" hidden>
+            <h1>가족 사진첩</h1>
+            <form id="login-form" method="post" autocomplete="on">
+                <input type="text" name="username" value="가족 사진첩" autocomplete="username" hidden>
+                <label for="password">앨범 비밀번호</label>
+                <input id="password" name="password" type="password" autocomplete="current-password" required maxlength="1024">
+                <button type="submit">사진첩 열기</button>
+            </form>
+        </section>
+        <section id="album" aria-label="사진 슬라이드" hidden>
+            <div id="stage"><img id="photo" alt="" hidden></div>
+            <button id="close-fullscreen" type="button" aria-label="전체 화면 닫기" hidden>×</button>
+            <footer>
+                <div class="caption"><span id="position"></span><strong id="filename"></strong></div>
+                <div class="controls">
+                    <button id="previous" type="button" aria-label="이전 사진">←</button>
+                    <button id="play" type="button">일시정지</button>
+                    <button id="next" type="button" aria-label="다음 사진">→</button>
+                    <label class="mode">순서 <select id="order"><option value="name">파일명</option><option value="random">랜덤</option></select></label>
+                    <button id="open-fullscreen" type="button">전체 화면</button>
+                    <label id="offline-setting" class="mode" hidden><input id="offline-enabled" type="checkbox"> 오프라인 저장</label>
+                    <button id="logout" type="button">로그아웃</button>
+                </div>
+                <p id="offline-status" role="status"></p>
+            </footer>
+        </section>
+        <p id="status" role="status">사진첩을 여는 중…</p>
+        <button id="retry" type="button" hidden>다시 시도</button>
+    </main>
+</body>
 </html>
