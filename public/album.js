@@ -20,12 +20,22 @@ try { offlineEnabled = offlineSupported && localStorage.getItem(offlineKey) === 
 const offlineToggle = ui["offline-enabled"];
 offlineToggle.checked = offlineEnabled;
 ui["offline-setting"].hidden = !offlineSupported;
-ui.order.value = ["oldest", "random"].includes(saved.order) ? saved.order : "newest";
+ui.order.value = ["newest", "oldest", "random"].includes(saved.order) ? saved.order : "random";
+const intervalSelect = ui["photo-interval"];
+if ([...intervalSelect.options].some(option => option.value === saved.interval)) {
+    intervalSelect.value = saved.interval;
+}
+ui.play.hidden = intervalSelect.value === "0";
 let photos = [];
 let sequence = [];
 let current = typeof saved.photo === "string" ? saved.photo : "";
 let playing = true;
 let refreshing = false;
+let driveRefreshTimer;
+let lastDriveCheck = 0;
+let syncLabelTimer;
+const driveRefreshInterval = 60 * 60_000;
+const syncButton = ui["sync-photos"];
 let session = 0;
 let timer;
 let displayedKey = "";
@@ -52,7 +62,8 @@ let screenLockRetry;
 const screenStatus = ui["screen-status"];
 
 function shouldKeepScreenOn() {
-    return playing && !ui.album.hidden && !ui.photo.hidden && document.visibilityState === "visible";
+    return (playing || intervalSelect.value === "0")
+        && !ui.album.hidden && !ui.photo.hidden && document.visibilityState === "visible";
 }
 
 function showScreenStatus(message) {
@@ -251,6 +262,10 @@ function showLogin(message = "") {
     cancelPhotoRequests();
     leaveFullscreen();
     clearTimeout(controlsTimer);
+    clearTimeout(driveRefreshTimer);
+    clearTimeout(syncLabelTimer);
+    syncButton.disabled = false;
+    syncButton.textContent = "동기화";
     clearTimeout(recoveryTimer);
     recoveryTimer = undefined;
     lastRecovery = -Infinity;
@@ -374,10 +389,19 @@ function arrange() {
 function schedule() {
     clearTimeout(timer);
     timer = undefined;
-    if (playing && sequence.length > 1 && !requestedKey) timer = setTimeout(() => {
+    const delay = Number(intervalSelect.value) * 1000;
+    if (playing && delay && sequence.length > 1 && !requestedKey) timer = setTimeout(() => {
         timer = undefined;
         move(1);
-    }, 10_000);
+    }, delay);
+}
+
+function rememberPlayback() {
+    try {
+        localStorage.setItem(storageKey, JSON.stringify({ photo: current, order: ui.order.value, interval: intervalSelect.value }));
+    } catch {
+        // A private browsing session may disallow persistent storage.
+    }
 }
 
 async function display() {
@@ -432,11 +456,7 @@ async function display() {
     }
     ui.position.textContent = `${sequence.indexOf(photo.id) + 1} / ${sequence.length}`;
     ui.filename.textContent = photo.name;
-    try {
-        localStorage.setItem(storageKey, JSON.stringify({ photo: current, order: ui.order.value }));
-    } catch {
-        // A private browsing session may disallow persistent storage.
-    }
+    rememberPlayback();
     preloadNext();
     if (!timer) schedule();
 }
@@ -495,6 +515,7 @@ function queueAlbumRecovery(delay = 0) {
 async function refresh() {
     if (refreshing) return;
     refreshing = true;
+    syncButton.disabled = true;
     const requestSession = session;
     try {
         if (pendingLogout) {
@@ -502,6 +523,7 @@ async function refresh() {
             await finishLogout();
             return;
         }
+        lastDriveCheck = Date.now();
         const response = await fetch(tvMode ? "/api/photos?tv=1" : "/api/photos", {
             cache: "no-store",
             signal: AbortSignal.timeout?.(12_000),
@@ -544,13 +566,18 @@ async function refresh() {
         recoveryTimer = undefined;
         showAlbum(data, false);
         void syncOfflinePhotos(albumData);
+        return true;
     } catch (error) {
         if (requestSession === session) {
             queueAlbumRecovery(5000);
             if (ui.photo.hidden) status(error.message || "사진 목록을 불러오지 못했습니다.", true);
         }
     } finally {
-        if (requestSession === session) refreshing = false;
+        if (requestSession === session) {
+            refreshing = false;
+            syncButton.disabled = false;
+            scheduleDriveRefresh();
+        }
     }
 }
 
@@ -563,11 +590,31 @@ ui.play.onclick = () => {
     void updateScreenLock();
 };
 ui.order.onchange = () => {
+    rememberPlayback();
     sequence = [];
     arrange();
     display();
 };
+intervalSelect.onchange = () => {
+    ui.play.hidden = intervalSelect.value === "0";
+    rememberPlayback();
+    schedule();
+    void updateScreenLock();
+};
 ui.retry.onclick = () => refresh();
+syncButton.onclick = async () => {
+    if (!navigator.onLine) {
+        status("인터넷에 연결한 뒤 동기화해 주세요.");
+        return;
+    }
+    if (refreshing) return;
+    clearTimeout(syncLabelTimer);
+    syncButton.textContent = "동기화 중…";
+    const synced = await refresh();
+    if (ui.album.hidden) return;
+    syncButton.textContent = synced ? "동기화 완료" : "동기화 실패";
+    syncLabelTimer = setTimeout(() => { syncButton.textContent = "동기화"; }, 2500);
+};
 
 async function syncOfflinePhotos(data) {
     if (syncing || offline || !offlineEnabled) return;
@@ -667,10 +714,18 @@ ui.logout.onclick = async () => {
 };
 
 function refreshOpenAlbum() {
-    if (!ui.album.hidden && document.visibilityState === "visible") void refresh();
+    if (Date.now() - lastDriveCheck >= driveRefreshInterval
+        && !ui.album.hidden && document.visibilityState === "visible" && navigator.onLine) void refresh();
+    else scheduleDriveRefresh();
 }
 
-setInterval(refreshOpenAlbum, 90_000);
+function scheduleDriveRefresh() {
+    clearTimeout(driveRefreshTimer);
+    if (refreshing || ui.album.hidden || document.visibilityState !== "visible" || !navigator.onLine) return;
+    const delay = Math.max(0, driveRefreshInterval - (Date.now() - lastDriveCheck));
+    driveRefreshTimer = setTimeout(refreshOpenAlbum, delay);
+}
+
 document.addEventListener("visibilitychange", refreshOpenAlbum);
 document.addEventListener("visibilitychange", updateScreenLock);
 window.addEventListener("pageshow", updateScreenLock);
