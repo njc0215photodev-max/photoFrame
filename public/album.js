@@ -95,7 +95,7 @@ async function updateScreenLock() {
             return;
         }
         screenLock = lock;
-        showScreenStatus("화면 유지 요청 적용됨");
+        showScreenStatus("");
         lock.addEventListener("release", () => {
             if (screenLock !== lock) return;
             screenLock = undefined;
