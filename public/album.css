@@ -26,9 +26,9 @@ main:has(#album:not([hidden])) { display: block; padding: 0; }
     height: calc(100% - env(safe-area-inset-top));
     object-fit: contain;
 }
-#album.immersive { position: fixed; inset: 0; height: auto; grid-template-rows: minmax(0, 1fr); }
-#album.immersive footer, #album.controls-hidden footer { display: none; }
-#album.immersive #photo, #album.controls-hidden #photo {
+#album.immersive { position: fixed; inset: 0; height: auto; }
+#album.controls-hidden footer { display: none; }
+#album.controls-hidden #photo {
     bottom: env(safe-area-inset-bottom);
     height: calc(100% - env(safe-area-inset-top) - env(safe-area-inset-bottom));
 }

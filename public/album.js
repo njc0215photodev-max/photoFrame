@@ -133,7 +133,7 @@ let controlsTimer;
 let keyboardControls = false;
 
 function showControls() {
-    if (!autoHideControls || immersive || ui.album.hidden) return;
+    if (!autoHideControls || ui.album.hidden) return;
     clearTimeout(controlsTimer);
     ui.album.classList.remove("controls-hidden");
     if (ui.photo.hidden || !photos.length) return;
@@ -145,7 +145,7 @@ function showControls() {
 if (autoHideControls) {
     ui.album.classList.add("auto-hide-controls");
     ui.stage.addEventListener("click", () => {
-        if (immersive || ui.photo.hidden || !photos.length) return;
+        if (ui.photo.hidden || !photos.length) return;
         if (ui.album.classList.contains("controls-hidden")) {
             showControls();
         } else {
@@ -175,7 +175,7 @@ if (autoHideControls) {
 }
 
 function revealClose() {
-    if (!immersive) return;
+    if (!immersive || appleTouchDevice) return;
     closeFullscreen.hidden = false;
     clearTimeout(closeTimer);
     closeTimer = setTimeout(() => {
@@ -196,13 +196,17 @@ function leaveFullscreen(restoreFocus = false) {
     immersive = false;
     clearTimeout(closeTimer);
     closeFullscreen.hidden = true;
-    ui.album.classList.remove("immersive");
+    ui.album.classList.remove("immersive", "controls-hidden");
+    openFullscreen.textContent = "전체 화면";
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
     showControls();
     if (restoreFocus) openFullscreen.focus({ preventScroll: true });
 }
 
-openFullscreen.onclick = enterFullscreen;
+openFullscreen.onclick = () => {
+    if (immersive) leaveFullscreen(true);
+    else void enterFullscreen();
+};
 closeFullscreen.onclick = () => leaveFullscreen(true);
 closeFullscreen.onblur = () => { if (!closeFullscreen.hidden) revealClose(); };
 ui.album.addEventListener("pointermove", event => {
@@ -225,8 +229,8 @@ document.addEventListener("fullscreenchange", () => {
     }
     immersive = true;
     clearTimeout(controlsTimer);
-    ui.album.classList.remove("controls-hidden");
-    ui.album.classList.add("immersive");
+    ui.album.classList.add("immersive", "controls-hidden");
+    openFullscreen.textContent = "전체 화면 닫기";
     revealClose();
 });
 
