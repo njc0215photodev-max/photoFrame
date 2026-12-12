@@ -6,13 +6,25 @@ const supportedTypes = new Set([
     "image/jpeg", "image/png", "image/webp", "image/gif", "image/avif", "image/bmp",
     "image/heic", "image/heif", "image/heic-sequence", "image/heif-sequence",
 ]);
+const supportedVideos = new Set(["video/mp4", "video/quicktime"]);
+const maxVideoDuration = 30_000;
 
 type Photo = { id: string; name: string; mimeType: string; version: string; createdTime: string };
-type Metadata = Photo & { parents?: string[]; trashed?: boolean; capabilities?: { canDownload?: boolean } };
+type Metadata = Photo & {
+    parents?: string[];
+    trashed?: boolean;
+    capabilities?: { canDownload?: boolean };
+    videoMediaMetadata?: { durationMillis?: string };
+};
 
-function photoType({ mimeType, name }: Pick<Photo, "mimeType" | "name">) {
+function mediaType({ mimeType, name, videoMediaMetadata }: Metadata) {
     if (supportedTypes.has(mimeType)) return mimeType;
     if (mimeType === "application/octet-stream" && /\.hei[cf]$/i.test(name)) return "image/heic";
+    const duration = Number(videoMediaMetadata?.durationMillis);
+    if (!(duration > 0 && duration <= maxVideoDuration)) return null;
+    if (supportedVideos.has(mimeType)) return mimeType;
+    if (mimeType === "application/octet-stream" && /\.mov$/i.test(name)) return "video/quicktime";
+    if (mimeType === "application/octet-stream" && /\.mp4$/i.test(name)) return "video/mp4";
     return null;
 }
 
@@ -69,12 +81,16 @@ export class Drive {
         }
     }
 
-    private async get(file: string, params: Record<string, string>) {
+    private async get(file: string, params: Record<string, string>, range?: string) {
         const url = new URL(filesUrl + file);
         url.search = new URLSearchParams({ supportsAllDrives: "true", ...params }).toString();
         const response = await fetch(url, {
-            headers: { Authorization: `Bearer ${await accessToken(this.accountJson)}` },
+            headers: {
+                Authorization: `Bearer ${await accessToken(this.accountJson)}`,
+                ...(range ? { Range: range } : {}),
+            },
         });
+        if (range && response.status === 416) return response;
         if (!response.ok) {
             await response.body?.cancel();
             if (file && [403, 404].includes(response.status)) throw new DriveError("사진을 찾을 수 없습니다.", 404);
@@ -88,8 +104,8 @@ export class Drive {
         let pageToken: string | undefined;
         do {
             const response = await this.get("", {
-                q: `'${this.folder}' in parents and trashed = false and (mimeType contains 'image/' or mimeType = 'application/octet-stream')`,
-                fields: "nextPageToken,files(id,name,mimeType,version,createdTime,capabilities/canDownload)",
+                q: `'${this.folder}' in parents and trashed = false and (mimeType contains 'image/' or mimeType = 'application/octet-stream' or mimeType = 'video/mp4' or mimeType = 'video/quicktime')`,
+                fields: "nextPageToken,files(id,name,mimeType,version,createdTime,capabilities/canDownload,videoMediaMetadata/durationMillis)",
                 orderBy: "createdTime desc,name",
                 pageSize: "100",
                 includeItemsFromAllDrives: "true",
@@ -97,7 +113,7 @@ export class Drive {
             });
             const page = await response.json<{ files?: Metadata[]; nextPageToken?: string }>();
             for (const photo of page.files ?? []) {
-                const mimeType = photoType(photo);
+                const mimeType = mediaType(photo);
                 if (mimeType && (includeHeic || !/^image\/hei[cf]/.test(mimeType)) && photo.capabilities?.canDownload) {
                     const { id, name, version, createdTime } = photo;
                     photos.push({ id, name, mimeType, version, createdTime });
@@ -108,24 +124,44 @@ export class Drive {
         return photos.slice(0, 500);
     }
 
-    async photo(id: string, version: string | null) {
+    async photo(id: string, version: string | null, requestedRange: string | null) {
         const file = "/" + id;
-        const metadata = await this.get(file, { fields: "name,mimeType,parents,trashed,version,capabilities/canDownload" });
+        const metadata = await this.get(file, {
+            fields: "name,mimeType,parents,trashed,version,capabilities/canDownload,videoMediaMetadata/durationMillis",
+        });
         const photo = await metadata.json<Metadata>();
-        const mimeType = photoType(photo);
+        const mimeType = mediaType(photo);
         if (photo.trashed || !photo.parents?.includes(this.folder) || !mimeType
             || !photo.capabilities?.canDownload) {
             throw new DriveError("사진을 찾을 수 없습니다.", 404);
         }
         if (version && version !== photo.version) throw new DriveError("사진이 변경되었습니다. 목록을 다시 불러와 주세요.", 409);
-        const media = await this.get(file, { alt: "media" });
-        return new Response(media.body, {
-            headers: {
-                "Content-Type": mimeType,
-                "Cache-Control": "no-store",
-                "X-Content-Type-Options": "nosniff",
-                "Cross-Origin-Resource-Policy": "same-origin",
-            },
+        const video = supportedVideos.has(mimeType);
+        const range = video && requestedRange && /^bytes=(?:\d+-\d*|-\d+)$/.test(requestedRange)
+            ? requestedRange : undefined;
+        const media = await this.get(file, { alt: "media" }, range);
+        const headers = new Headers({
+            "Content-Type": mimeType,
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Cross-Origin-Resource-Policy": "same-origin",
         });
+        const contentRange = media.headers.get("Content-Range");
+        if (video) headers.set("Accept-Ranges", "bytes");
+        if (contentRange) headers.set("Content-Range", contentRange);
+        if (media.status === 416) {
+            await media.body?.cancel();
+            return new Response(null, { status: 416, headers });
+        }
+        let body = media.body;
+        if (media.status === 206 && body && contentRange) {
+            const bytes = /^bytes (\d+)-(\d+)\//.exec(contentRange);
+            if (bytes) {
+                const stream = new FixedLengthStream(Number(bytes[2]) - Number(bytes[1]) + 1);
+                void body.pipeTo(stream.writable).catch(() => {});
+                body = stream.readable;
+            }
+        }
+        return new Response(body, { status: media.status, headers });
     }
 }

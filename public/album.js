@@ -1,5 +1,6 @@
 import { clearSavedPhotos, offlineReady, offlineSupported, photoUrl, readPhoto, rememberList, savedList } from "./offline.js";
 import { decodeHeic, isHeicPhoto, stopHeicDecoding } from "./heic.js";
+import { canPlayVideo, isVideo, loadVideo, stopVideo } from "./video.js";
 
 const ui = Object.fromEntries(
     [...document.querySelectorAll("[id]")].map(element => [element.id, element]),
@@ -45,6 +46,7 @@ let renderVersion = 0;
 let nextPicture;
 let albumController = new AbortController();
 const photoRequests = new Map();
+const unusableVideos = new Set();
 let immersive = false;
 let closeTimer;
 let offline = false;
@@ -272,6 +274,7 @@ function cancelPhotoRequests() {
 
 function showLogin(message = "") {
     cancelPhotoRequests();
+    unusableVideos.clear();
     leaveFullscreen();
     clearTimeout(controlsTimer);
     clearTimeout(driveRefreshTimer);
@@ -302,8 +305,13 @@ function releaseNextPicture() {
     const previous = nextPicture;
     nextPicture = undefined;
     if (previous) void previous.ready.then(picture => {
-        if (picture) URL.revokeObjectURL(picture.url);
+        if (picture) discardPicture(picture);
     });
+}
+
+function discardPicture({ image, url }) {
+    stopVideo(image);
+    if (url) URL.revokeObjectURL(url);
 }
 
 function clearPicture() {
@@ -311,6 +319,7 @@ function clearPicture() {
     clearTimeout(timer);
     timer = undefined;
     releaseNextPicture();
+    stopVideo(ui.photo);
     ui.photo.removeAttribute("src");
     clearPictureUrl();
     ui.photo.hidden = true;
@@ -343,6 +352,15 @@ async function decodePhoto(photo) {
     const signal = albumController.signal;
     let url;
     try {
+        if (isVideo(photo)) {
+            const cached = offlineEnabled
+                ? await readPhoto(photo, { signal, online: false, persist: true }).catch(() => null)
+                : null;
+            if (cached?.blob) url = URL.createObjectURL(cached.blob);
+            if (!url && offline) return;
+            const image = await loadVideo(url ?? photoUrl(photo), signal);
+            return { image, url };
+        }
         const { blob } = await getPhoto(photo);
         if (!blob) return;
         url = URL.createObjectURL(blob);
@@ -403,10 +421,37 @@ function schedule() {
     clearTimeout(timer);
     timer = undefined;
     const delay = Number(intervalSelect.value) * 1000;
-    if (playing && delay && sequence.length > 1 && !requestedKey) timer = setTimeout(() => {
+    if (playing && delay && sequence.length > 1 && !requestedKey && !(ui.photo instanceof HTMLVideoElement)) timer = setTimeout(() => {
         timer = undefined;
         move(1);
     }, delay);
+}
+
+function updateVideoPlayback() {
+    const media = ui.photo;
+    ui.play.hidden = intervalSelect.value === "0" && !(media instanceof HTMLVideoElement);
+    if (!(media instanceof HTMLVideoElement) || media.hidden) return;
+    media.loop = sequence.length === 1 && intervalSelect.value !== "0";
+    if (playing && !media.ended && media.paused) {
+        void media.play().catch(error => {
+            if (media === ui.photo && displayedId === current && playing && error.name !== "AbortError") {
+                skipVideo(displayedId, displayedKey);
+            }
+        });
+    } else if (!playing) {
+        media.pause();
+    }
+}
+
+function skipVideo(id, key) {
+    const next = sequence[(sequence.indexOf(id) + 1) % sequence.length];
+    unusableVideos.add(key);
+    photos = photos.filter(photo => photo.id !== id);
+    arrange();
+    if (displayedId === id) clearPicture();
+    if (sequence.includes(next)) current = next;
+    if (!sequence.length) status("이 기기에서 재생할 수 있는 사진이나 동영상이 없습니다.", true);
+    void display();
 }
 
 function rememberPlayback() {
@@ -426,6 +471,7 @@ async function display() {
         showControls();
         ui.position.textContent = "";
         ui.filename.textContent = "";
+        updateVideoPlayback();
         return;
     }
 
@@ -441,13 +487,17 @@ async function display() {
         const preloaded = nextPicture?.key === key ? nextPicture : undefined;
         if (preloaded) nextPicture = undefined;
         let picture = await (preloaded ? preloaded.ready : decodePhoto(photo));
-        if (!picture && preloaded && version === renderVersion) picture = await decodePhoto(photo);
+        if (!picture && preloaded && version === renderVersion && !isVideo(photo)) picture = await decodePhoto(photo);
         if (version !== renderVersion) {
-            if (picture) URL.revokeObjectURL(picture.url);
+            if (picture) discardPicture(picture);
             return;
         }
         requestedKey = "";
         if (!picture) {
+            if (isVideo(photo)) {
+                skipVideo(photo.id, key);
+                return;
+            }
             if (ui.photo.hidden) status("사진을 불러오는 중입니다. 잠시 후 자동으로 다시 시도합니다.", true);
             queueAlbumRecovery();
             preloadNext();
@@ -455,6 +505,7 @@ async function display() {
             return;
         }
         const previous = ui.photo;
+        stopVideo(previous);
         picture.image.id = previous.id;
         previous.replaceWith(picture.image);
         ui.photo = picture.image;
@@ -462,6 +513,15 @@ async function display() {
         pictureUrl = picture.url;
         displayedKey = key;
         displayedId = photo.id;
+        if (picture.image instanceof HTMLVideoElement) {
+            const video = picture.image;
+            video.onended = () => {
+                if (video === ui.photo && displayedId === current && playing && intervalSelect.value !== "0") move(1);
+            };
+            video.onerror = () => {
+                if (video === ui.photo && displayedId === current && !video.hidden) skipVideo(photo.id, key);
+            };
+        }
         if (previous.hidden) {
             showControls();
             void updateScreenLock();
@@ -471,6 +531,7 @@ async function display() {
     ui.filename.textContent = photo.name;
     rememberPlayback();
     preloadNext();
+    updateVideoPlayback();
     if (!timer) schedule();
 }
 
@@ -491,7 +552,10 @@ function showAlbum(data, isOffline) {
         ui["offline-status"].textContent = isOffline ? "오프라인 · 기기에 저장한 사진 재생 중" : "";
     }
     offline = isOffline;
-    photos = tvMode ? data.photos.filter(photo => !isHeicPhoto(photo)) : data.photos;
+    photos = data.photos.filter(photo => {
+        if (tvMode && isHeicPhoto(photo)) return false;
+        return !isVideo(photo) || (!unusableVideos.has(photoUrl(photo)) && canPlayVideo(photo));
+    });
     albumData = photos === data.photos ? data : { ...data, photos };
     arrange();
     ui.login.hidden = true;
@@ -506,8 +570,8 @@ function showAlbum(data, isOffline) {
     }
     if (photos.length) status();
     else status(data.photos.length
-        ? "이 TV에서 재생할 수 있는 사진이 없습니다. HEIC·HEIF 사진은 건너뜁니다."
-        : "Drive 폴더에 재생할 수 있는 사진이 없습니다.");
+        ? "이 기기에서 재생할 수 있는 사진이나 동영상이 없습니다."
+        : "Drive 폴더에 재생할 수 있는 사진이나 동영상이 없습니다.");
     display();
 }
 
@@ -598,8 +662,10 @@ ui.previous.onclick = () => move(-1);
 ui.next.onclick = () => move(1);
 ui.play.onclick = () => {
     playing = !playing;
+    if (playing && ui.photo instanceof HTMLVideoElement && ui.photo.ended) ui.photo.currentTime = 0;
     ui.play.textContent = playing ? "일시정지" : "재생";
     schedule();
+    updateVideoPlayback();
     void updateScreenLock();
 };
 ui.order.onchange = () => {
@@ -609,9 +675,16 @@ ui.order.onchange = () => {
     display();
 };
 intervalSelect.onchange = () => {
-    ui.play.hidden = intervalSelect.value === "0";
     rememberPlayback();
+    if (playing && intervalSelect.value !== "0" && ui.photo instanceof HTMLVideoElement && ui.photo.ended) {
+        if (sequence.length > 1) {
+            move(1);
+            return;
+        }
+        ui.photo.currentTime = 0;
+    }
     schedule();
+    updateVideoPlayback();
     void updateScreenLock();
 };
 ui.retry.onclick = () => refresh();

@@ -46,7 +46,8 @@ export async function readPhoto(photo, { signal, online, persist }) {
     try {
         const response = await fetch(url, { signal: request.signal, cache: "no-store" });
         if (response.status === 401) return { signedOut: true };
-        if (!response.ok || !response.headers.get("Content-Type")?.startsWith("image/")) {
+        const mimeType = response.headers.get("Content-Type")?.split(";")[0].trim();
+        if (!response.ok || mimeType !== photo.mimeType) {
             await response.body?.cancel();
             return {};
         }

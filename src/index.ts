@@ -106,7 +106,7 @@ export default {
             if (!expires) return json({ error: "로그인이 필요합니다." }, 401);
 
             const drive = new Drive(env.GOOGLE_DRIVE_FOLDER_ID, env.GOOGLE_SERVICE_ACCOUNT_JSON);
-            if (file) return await drive.photo(file[1], url.searchParams.get("v"));
+            if (file) return await drive.photo(file[1], url.searchParams.get("v"), request.headers.get("Range"));
             const tvMode = url.searchParams.get("tv") === "1"
                 || /\bweb[0o]s\b|\bLG Browser\b|\bWebAppManager\b/i.test(request.headers.get("User-Agent") ?? "");
             return json({ photos: await drive.list(!tvMode), expires });

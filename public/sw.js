@@ -1,7 +1,7 @@
-const shell = "photo-frame-shell-v23";
+const shell = "photo-frame-shell-v24";
 const assets = [
     "/", "/album.css", "/album.js", "/offline.js", "/album.webmanifest", "/icon-192.png", "/icon-512.png",
-    "/heic.js", "/heic-worker.js", "/vendor/heic-to/decoder.js",
+    "/heic.js", "/heic-worker.js", "/vendor/heic-to/decoder.js", "/video.js",
 ];
 
 self.addEventListener("install", event => {
