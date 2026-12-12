@@ -33,22 +33,38 @@ main:has(#album:not([hidden])) { display: block; padding: 0; }
     height: calc(100% - env(safe-area-inset-top) - env(safe-area-inset-bottom));
 }
 #close-fullscreen { position: absolute; z-index: 1; top: max(14px, env(safe-area-inset-top)); left: max(14px, env(safe-area-inset-left)); width: 48px; padding: 0; background: #151412e8; font-size: 30px; line-height: 1; }
-footer { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px max(14px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); }
-.caption, .controls, .mode { display: flex; gap: 8px; align-items: center; }
-.caption { min-width: 0; }
-#offline-status { margin: 0; width: 100%; text-align: left; color: #edbc82; }
+footer {
+    position: relative;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    padding: 4px max(6px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+    font-size: 0.8125rem;
+}
+.caption, .controls, .mode { display: flex; gap: 4px; align-items: center; white-space: nowrap; }
+.caption { min-width: 0; max-width: 20vw; }
+#offline-status {
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: max(6px, env(safe-area-inset-left));
+    max-width: 85vw;
+    margin: 0;
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: #26221e;
+    color: #edbc82;
+    pointer-events: none;
+}
 #offline-status:empty { display: none; }
-.controls { flex-wrap: wrap; }
+.controls { min-width: 0; overflow-x: auto; padding: 2px; }
+.controls > * { flex: none; }
+.controls button, .controls select { min-height: 32px; padding: 3px 6px; }
+.controls input[type="checkbox"] { min-height: 0; margin: 0; }
+#offline-setting { min-height: 32px; }
 #position { white-space: nowrap; color: #edbc82; font-variant-numeric: tabular-nums; }
 #filename { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #status { margin: 14px 0; }
 #status:empty { display: none; }
 main:has(#album:not([hidden])) #status, main:has(#album:not([hidden])) #retry { position: fixed; top: max(12px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); max-width: 90vw; background: #211d19; border-radius: 8px; padding: 8px 12px; margin: 0; }
 main:has(#album:not([hidden])) #retry { top: calc(max(12px, env(safe-area-inset-top)) + 54px); }
-
-@media (orientation: landscape) and (max-height: 500px) {
-    footer { gap: 4px 10px; padding-top: 4px; padding-bottom: max(4px, env(safe-area-inset-bottom)); }
-    .caption, .controls, #offline-status { font-size: 0.875rem; }
-    .controls, .mode { gap: 6px; }
-    .controls button, .controls select { padding-inline: 8px; }
-}

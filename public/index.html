@@ -8,8 +8,8 @@
     <title>가족 사진첩 · 빌드 20261212201046</title>
     <link rel="manifest" href="/album.webmanifest">
     <link rel="apple-touch-icon" href="/icon-192.png">
-    <link rel="stylesheet" href="/album.css?v=17">
-    <script type="module" src="/album.js?v=21"></script>
+    <link rel="stylesheet" href="/album.css?v=22">
+    <script type="module" src="/album.js?v=22"></script>
 </head>
 <body>
     <main>
@@ -33,7 +33,7 @@
                     <button id="play" type="button">일시정지</button>
                     <button id="next" type="button" aria-label="다음 사진">→</button>
                     <label class="mode">순서 <select id="order"><option value="newest">최신순</option><option value="oldest">오래된순</option><option value="random">랜덤</option></select></label>
-                    <label class="mode">갱신 시간 <select id="photo-interval" aria-label="사진 전환 간격">
+                    <label class="mode">시간 <select id="photo-interval" aria-label="사진 전환 간격">
                         <option value="10">10초</option>
                         <option value="30" selected>30초</option>
                         <option value="60">60초</option>
@@ -41,8 +41,8 @@
                         <option value="0">고정</option>
                     </select></label>
                     <button id="open-fullscreen" type="button">전체 화면</button>
-                    <label id="offline-setting" class="mode" hidden><input id="offline-enabled" type="checkbox"> 오프라인 저장</label>
-                    <button id="sync-photos" type="button" aria-live="polite">동기화</button>
+                    <label id="offline-setting" class="mode" hidden><input id="offline-enabled" type="checkbox"> 오프라인</label>
+                    <button id="sync-photos" type="button" aria-live="polite">최신화</button>
                     <small id="screen-status" role="status" hidden></small>
                     <button id="logout" type="button">로그아웃</button>
                 </div>

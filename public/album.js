@@ -265,7 +265,7 @@ function showLogin(message = "") {
     clearTimeout(driveRefreshTimer);
     clearTimeout(syncLabelTimer);
     syncButton.disabled = false;
-    syncButton.textContent = "동기화";
+    syncButton.textContent = "최신화";
     clearTimeout(recoveryTimer);
     recoveryTimer = undefined;
     lastRecovery = -Infinity;
@@ -604,16 +604,16 @@ intervalSelect.onchange = () => {
 ui.retry.onclick = () => refresh();
 syncButton.onclick = async () => {
     if (!navigator.onLine) {
-        status("인터넷에 연결한 뒤 동기화해 주세요.");
+        status("인터넷에 연결한 뒤 최신화를 눌러 주세요.");
         return;
     }
     if (refreshing) return;
     clearTimeout(syncLabelTimer);
-    syncButton.textContent = "동기화 중…";
+    syncButton.textContent = "최신화 중…";
     const synced = await refresh();
     if (ui.album.hidden) return;
-    syncButton.textContent = synced ? "동기화 완료" : "동기화 실패";
-    syncLabelTimer = setTimeout(() => { syncButton.textContent = "동기화"; }, 2500);
+    syncButton.textContent = synced ? "최신화 완료" : "최신화 실패";
+    syncLabelTimer = setTimeout(() => { syncButton.textContent = "최신화"; }, 2500);
 };
 
 async function syncOfflinePhotos(data) {
