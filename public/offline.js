@@ -38,13 +38,23 @@ export async function readPhoto(photo, { signal, online, persist }) {
     if (saved) return { blob: await saved.blob(), stored: true };
     if (!online) return {};
 
-    const response = await fetch(url, { signal, cache: "no-store" });
-    if (response.status === 401) return { signedOut: true };
-    if (!response.ok || !response.headers.get("Content-Type")?.startsWith("image/")) {
-        await response.body?.cancel();
-        return {};
+    const request = new AbortController();
+    const abort = () => request.abort();
+    const timeout = setTimeout(abort, 20_000);
+    signal.addEventListener("abort", abort, { once: true });
+    let blob;
+    try {
+        const response = await fetch(url, { signal: request.signal, cache: "no-store" });
+        if (response.status === 401) return { signedOut: true };
+        if (!response.ok || !response.headers.get("Content-Type")?.startsWith("image/")) {
+            await response.body?.cancel();
+            return {};
+        }
+        blob = await response.blob();
+    } finally {
+        clearTimeout(timeout);
+        signal.removeEventListener("abort", abort);
     }
-    const blob = await response.blob();
     signal.throwIfAborted();
     if (!cache) return { blob };
     try {
