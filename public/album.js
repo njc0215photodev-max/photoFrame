@@ -48,20 +48,41 @@ try { pendingLogout = localStorage.getItem(logoutKey) === "1"; } catch {}
 
 let screenLock;
 let screenLockPending = false;
+let screenLockRetry;
+const screenStatus = ui["screen-status"];
 
 function shouldKeepScreenOn() {
     return playing && !ui.album.hidden && !ui.photo.hidden && document.visibilityState === "visible";
 }
 
+function showScreenStatus(message) {
+    screenStatus.hidden = !message;
+    if (screenStatus.textContent !== message) screenStatus.textContent = message;
+}
+
+function retryScreenLock() {
+    if (!shouldKeepScreenOn()) return;
+    showScreenStatus("화면 유지 재시도 중");
+    clearTimeout(screenLockRetry);
+    screenLockRetry = setTimeout(updateScreenLock, 10_000);
+}
+
 async function updateScreenLock() {
     if (!shouldKeepScreenOn()) {
+        clearTimeout(screenLockRetry);
+        showScreenStatus("");
         const previous = screenLock;
         screenLock = undefined;
         if (previous) await previous.release().catch(() => {});
         return;
     }
-    if (!navigator.wakeLock || screenLock || screenLockPending) return;
+    if (!navigator.wakeLock) {
+        showScreenStatus("화면 유지 미지원");
+        return;
+    }
+    if (screenLock || screenLockPending) return;
 
+    clearTimeout(screenLockRetry);
     screenLockPending = true;
     try {
         const lock = await navigator.wakeLock.request("screen");
@@ -69,13 +90,19 @@ async function updateScreenLock() {
             await lock.release();
             return;
         }
-        if (lock.released) return;
+        if (lock.released) {
+            retryScreenLock();
+            return;
+        }
         screenLock = lock;
+        showScreenStatus("화면 유지 요청 적용됨");
         lock.addEventListener("release", () => {
-            if (screenLock === lock) screenLock = undefined;
+            if (screenLock !== lock) return;
+            screenLock = undefined;
+            retryScreenLock();
         }, { once: true });
     } catch {
-        // The device can deny a wake lock because of its power settings.
+        retryScreenLock();
     } finally {
         screenLockPending = false;
     }
@@ -626,7 +653,8 @@ function refreshOpenAlbum() {
 setInterval(refreshOpenAlbum, 90_000);
 document.addEventListener("visibilitychange", refreshOpenAlbum);
 document.addEventListener("visibilitychange", updateScreenLock);
-ui.album.addEventListener("pointerdown", updateScreenLock);
+window.addEventListener("pageshow", updateScreenLock);
+ui.album.addEventListener("click", updateScreenLock);
 window.addEventListener("online", () => { if (ui.login.hidden || pendingLogout) void refresh(); });
 window.addEventListener("offline", () => { if (ui.login.hidden) void refresh(); });
 window.addEventListener("storage", event => {

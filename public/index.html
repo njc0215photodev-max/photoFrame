@@ -9,7 +9,7 @@
     <link rel="manifest" href="/album.webmanifest">
     <link rel="apple-touch-icon" href="/icon-192.png">
     <link rel="stylesheet" href="/album.css">
-    <script type="module" src="/album.js?v=13"></script>
+    <script type="module" src="/album.js?v=14"></script>
 </head>
 <body>
     <main>
@@ -35,6 +35,7 @@
                     <label class="mode">순서 <select id="order"><option value="newest">최신순</option><option value="oldest">오래된순</option><option value="random">랜덤</option></select></label>
                     <button id="open-fullscreen" type="button">전체 화면</button>
                     <label id="offline-setting" class="mode" hidden><input id="offline-enabled" type="checkbox"> 오프라인 저장</label>
+                    <small id="screen-status" role="status" hidden></small>
                     <button id="logout" type="button">로그아웃</button>
                 </div>
                 <p id="offline-status" role="status"></p>
