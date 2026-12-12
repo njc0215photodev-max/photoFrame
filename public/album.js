@@ -127,20 +127,23 @@ const closeFullscreen = ui["close-fullscreen"];
 const openFullscreen = ui["open-fullscreen"];
 const footer = ui.album.querySelector("footer");
 const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+const appleTouchDevice = navigator.maxTouchPoints > 0 && /iPhone|iPad|iPod|Macintosh/i.test(navigator.userAgent);
+const autoHideControls = standalone || appleTouchDevice || matchMedia("(pointer: coarse)").matches;
 let controlsTimer;
+let keyboardControls = false;
 
 function showControls() {
-    if (!standalone || immersive || ui.album.hidden) return;
+    if (!autoHideControls || immersive || ui.album.hidden) return;
     clearTimeout(controlsTimer);
     ui.album.classList.remove("controls-hidden");
     if (ui.photo.hidden || !photos.length) return;
     controlsTimer = setTimeout(() => {
-        if (!footer.querySelector(":focus-visible")) ui.album.classList.add("controls-hidden");
+        if (!keyboardControls || !footer.querySelector(":focus-visible")) ui.album.classList.add("controls-hidden");
     }, 4000);
 }
 
-if (standalone) {
-    ui.album.classList.add("standalone");
+if (autoHideControls) {
+    ui.album.classList.add("auto-hide-controls");
     ui.stage.addEventListener("click", () => {
         if (immersive || ui.photo.hidden || !photos.length) return;
         if (ui.album.classList.contains("controls-hidden")) {
@@ -150,14 +153,25 @@ if (standalone) {
             ui.album.classList.add("controls-hidden");
         }
     });
-    footer.addEventListener("pointerdown", showControls);
+    ui.album.addEventListener("pointerdown", () => { keyboardControls = false; });
+    footer.addEventListener("pointerdown", () => {
+        keyboardControls = false;
+        showControls();
+    });
     ui.album.addEventListener("pointermove", event => {
         if (event.pointerType === "mouse" && !ui.album.classList.contains("controls-hidden")) showControls();
     });
     footer.addEventListener("focusout", () => {
         if (!ui.album.classList.contains("controls-hidden")) showControls();
     });
-    document.addEventListener("keydown", showControls);
+    document.addEventListener("keydown", () => {
+        keyboardControls = true;
+        showControls();
+    });
+    document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") showControls();
+    });
+    window.addEventListener("pageshow", showControls);
 }
 
 function revealClose() {
@@ -165,13 +179,13 @@ function revealClose() {
     closeFullscreen.hidden = false;
     clearTimeout(closeTimer);
     closeTimer = setTimeout(() => {
-        if (document.activeElement !== closeFullscreen) closeFullscreen.hidden = true;
+        if (!closeFullscreen.matches(":focus-visible")) closeFullscreen.hidden = true;
     }, 3000);
 }
 
 async function enterFullscreen() {
     try {
-        await document.documentElement.requestFullscreen();
+        await document.documentElement.requestFullscreen({ navigationUI: "hide" });
     } catch {
         status("이 브라우저에서는 전체 화면으로 전환할 수 없습니다.");
     }
@@ -190,8 +204,10 @@ function leaveFullscreen(restoreFocus = false) {
 
 openFullscreen.onclick = enterFullscreen;
 closeFullscreen.onclick = () => leaveFullscreen(true);
-closeFullscreen.onblur = revealClose;
-ui.album.addEventListener("pointermove", revealClose);
+closeFullscreen.onblur = () => { if (!closeFullscreen.hidden) revealClose(); };
+ui.album.addEventListener("pointermove", event => {
+    if (event.pointerType === "mouse" && (event.movementX || event.movementY)) revealClose();
+});
 ui.album.addEventListener("pointerdown", revealClose);
 document.addEventListener("keydown", event => {
     if (!immersive) return;
