@@ -5,6 +5,7 @@
   "scripts": {
     "deploy": "wrangler deploy",
     "dev": "wrangler dev",
+    "dev:proxy": "node --use-env-proxy --use-system-ca scripts/dev-proxy.mjs",
     "start": "wrangler dev"
   },
   "devDependencies": {

@@ -5,10 +5,10 @@
 {
 	"main": "./src/index.ts",
 	"$schema": "node_modules/wrangler/config-schema.json",
-	"name": "photo-frame",
+	"name": "photo",
 	"compatibility_date": "2026-12-08",
 	"build": {
-		"command": "node scripts/prepare-heic.cjs"
+		"command": "node scripts/build.cjs"
 	},
 	"assets": {
 		"directory": "./public/",
