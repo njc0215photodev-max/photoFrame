@@ -1,3 +1,4 @@
+import { createDisplay } from "./display.js?v=1";
 import { clearSavedPhotos, offlineReady, offlineSupported, photoUrl, readPhoto, rememberList, savedList } from "./offline.js";
 import { decodeHeic, isHeicPhoto, stopHeicDecoding } from "./heic.js";
 import { canPlayVideo, isVideo, loadVideo, stopVideo } from "./video.js";
@@ -7,6 +8,7 @@ const ui = Object.fromEntries(
 );
 const storageKey = "photo-frame-playback";
 const logoutKey = "photo-frame-pending-logout";
+const sleepPauseKey = "photo-frame-sleep-paused-v1";
 const offlineKey = "photo-frame-offline-enabled";
 const tvMode = new URLSearchParams(location.search).get("tv") === "1"
     || /\bweb[0o]s\b|\bLG Browser\b|\bWebAppManager\b/i.test(navigator.userAgent);
@@ -66,8 +68,9 @@ let screenLockRetry;
 const screenStatus = ui["screen-status"];
 
 function shouldKeepScreenOn() {
-    return (playing || intervalSelect.value === "0")
-        && !ui.album.hidden && !ui.photo.hidden && document.visibilityState === "visible";
+    if (ui.album.hidden || document.visibilityState !== "visible") return false;
+    if (frame.sleeping) return frame.keepScreenOn;
+    return !ui.photo.hidden && (playing || intervalSelect.value === "0");
 }
 
 function showScreenStatus(message) {
@@ -85,6 +88,7 @@ function retryScreenLock() {
 async function updateScreenLock() {
     if (!shouldKeepScreenOn()) {
         clearTimeout(screenLockRetry);
+        screenLockRetry = undefined;
         showScreenStatus("");
         const previous = screenLock;
         screenLock = undefined;
@@ -98,6 +102,7 @@ async function updateScreenLock() {
     if (screenLock || screenLockPending) return;
 
     clearTimeout(screenLockRetry);
+    screenLockRetry = undefined;
     screenLockPending = true;
     try {
         const lock = await navigator.wakeLock.request("screen");
@@ -120,6 +125,8 @@ async function updateScreenLock() {
         retryScreenLock();
     } finally {
         screenLockPending = false;
+        // The page may have woken while a late lock was being released.
+        if (!screenLock && shouldKeepScreenOn() && !screenLockRetry) retryScreenLock();
     }
 }
 
@@ -198,13 +205,16 @@ toggleSettings.onclick = () => {
 };
 
 function showControls() {
-    if (ui.album.hidden || (!autoHideControls && videoControls.hidden)) return;
+    if (frame.sleeping || frame.isOpen() || ui.album.hidden) return;
     clearTimeout(controlsTimer);
-    if (autoHideControls) ui.album.classList.remove("controls-hidden");
+    const temporary = autoHideControls || immersive;
+    if (!temporary && videoControls.hidden) return;
+    if (temporary) ui.album.classList.remove("controls-hidden");
     if (ui.photo.hidden || !photos.length || seekPointer !== undefined) return;
     controlsTimer = setTimeout(() => {
+        if (frame.isOpen()) return;
         if (keyboardControls && ui.album.querySelector("footer :focus-visible, #video-controls :focus-visible")) return;
-        if (autoHideControls) hideControls();
+        if (autoHideControls || immersive) hideControls();
         else videoControls.hidden = true;
     }, 4000);
 }
@@ -214,14 +224,14 @@ ui.stage.addEventListener("click", event => {
     if (ui.photo instanceof HTMLVideoElement) {
         if (!videoControls.hidden) {
             videoControls.hidden = true;
-            if (autoHideControls) hideControls();
+            if (autoHideControls || immersive) hideControls();
             return;
         }
         toggleSettings.setAttribute("aria-expanded", "false");
         videoControls.hidden = false;
         updatePlayer();
         showControls();
-    } else if (autoHideControls) {
+    } else if (autoHideControls || immersive) {
         if (ui.album.classList.contains("controls-hidden")) showControls();
         else hideControls();
     }
@@ -249,7 +259,6 @@ videoControls.addEventListener("focusout", () => {
 
 if (autoHideControls) {
     ui.album.classList.add("auto-hide-controls");
-    ui.album.addEventListener("pointerdown", () => { keyboardControls = false; });
     footer.addEventListener("pointerdown", () => {
         keyboardControls = false;
         showControls();
@@ -271,7 +280,7 @@ if (autoHideControls) {
 }
 
 function revealClose() {
-    if (!immersive || appleTouchDevice) return;
+    if (!immersive || appleTouchDevice || frame.sleeping || frame.isOpen()) return;
     closeFullscreen.hidden = false;
     clearTimeout(closeTimer);
     closeTimer = setTimeout(() => {
@@ -308,11 +317,20 @@ closeFullscreen.onblur = () => { if (!closeFullscreen.hidden) revealClose(); };
 ui.album.addEventListener("pointermove", event => {
     if (event.pointerType === "mouse" && (event.movementX || event.movementY)) revealClose();
 });
-ui.album.addEventListener("pointerdown", revealClose);
+ui.album.addEventListener("pointerdown", () => {
+    keyboardControls = false;
+    revealClose();
+});
 document.addEventListener("keydown", event => {
-    if (!immersive) return;
+    if (!immersive || frame.sleeping || frame.isOpen()) return;
     if (event.key === "Escape") leaveFullscreen(true);
-    else revealClose();
+    else {
+        if (event.key === "Tab" && !autoHideControls) {
+            keyboardControls = true;
+            showControls();
+        }
+        revealClose();
+    }
 });
 document.addEventListener("fullscreenchange", () => {
     if (!document.fullscreenElement) {
@@ -331,6 +349,7 @@ document.addEventListener("fullscreenchange", () => {
 });
 
 function status(message = "", retry = false) {
+    ui.status.hidden = !message;
     ui.status.textContent = message;
     ui.retry.hidden = !retry;
 }
@@ -345,6 +364,8 @@ function cancelPhotoRequests() {
 }
 
 function showLogin(message = "") {
+    frame.deactivate();
+    try { sessionStorage.removeItem(sleepPauseKey); } catch {}
     cancelPhotoRequests();
     unusableVideos.clear();
     leaveFullscreen();
@@ -482,7 +503,7 @@ function photoAt(step) {
 }
 
 function preloadNext() {
-    if (requestedKey || ui.album.hidden) return;
+    if (frame.sleeping || requestedKey || ui.album.hidden) return;
     const upcoming = new Map();
     for (let step = 1; step <= preloadCount && step < sequence.length; step++) {
         const photo = photoAt(step);
@@ -531,7 +552,7 @@ function schedule() {
     clearTimeout(timer);
     timer = undefined;
     // Only the video's ended event advances a clip, even when the interval changes.
-    if (ui.photo instanceof HTMLVideoElement) return;
+    if (frame.sleeping || ui.photo instanceof HTMLVideoElement) return;
     const delay = Number(intervalSelect.value) * 1000;
     if (playing && delay && sequence.length > 1 && !requestedKey) timer = setTimeout(() => {
         timer = undefined;
@@ -598,12 +619,13 @@ window.addEventListener("pointerup", finishSeek);
 window.addEventListener("pointercancel", finishSeek);
 
 function videoEnded() {
-    if (!ui.photo.ended || displayedId !== current || seekPointer !== undefined) return;
+    if (frame.sleeping || !ui.photo.ended || displayedId !== current || seekPointer !== undefined) return;
     updatePlayer();
     if (playing && intervalSelect.value !== "0") move(1);
 }
 
 function updateVideoPlayback() {
+    if (frame.sleeping) return;
     const media = ui.photo;
     updatePlayer();
     ui.play.hidden = intervalSelect.value === "0" && !(media instanceof HTMLVideoElement);
@@ -611,7 +633,15 @@ function updateVideoPlayback() {
     media.loop = sequence.length === 1 && intervalSelect.value !== "0";
     if (playing && !media.ended && media.paused && seekPointer === undefined) {
         void media.play().catch(error => {
-            if (media === ui.photo && displayedId === current && playing && error.name !== "AbortError") {
+            if (!frame.sleeping && media === ui.photo && displayedId === current && playing && error.name !== "AbortError") {
+                if (error.name === "NotAllowedError") {
+                    playing = false;
+                    updatePlayer();
+                    void updateScreenLock();
+                    videoControls.hidden = false;
+                    showControls();
+                    return;
+                }
                 skipVideo(displayedId, displayedKey);
             }
         });
@@ -640,6 +670,7 @@ function rememberPlayback() {
 }
 
 async function display() {
+    if (frame.sleeping) return;
     const index = Math.max(0, sequence.indexOf(current));
     const photo = photos.find(item => item.id === sequence[index]);
     ui.previous.disabled = ui.next.disabled = sequence.length < 2;
@@ -706,7 +737,7 @@ async function display() {
             video.onvolumechange = updatePlayer;
             video.onended = videoEnded;
             video.onerror = () => {
-                if (video === ui.photo && displayedId === current && !video.hidden) skipVideo(photo.id, key);
+                if (!frame.sleeping && video === ui.photo && displayedId === current && !video.hidden) skipVideo(photo.id, key);
             };
         }
         if (previous.hidden) {
@@ -723,6 +754,7 @@ async function display() {
 }
 
 function move(step) {
+    if (frame.sleeping) return;
     if (offline && Date.now() >= albumData.expires * 1000) {
         void clearSavedPhotos().catch(() => {});
         return showLogin("오프라인 이용 기간이 끝났습니다. 인터넷에 연결해 다시 로그인해 주세요.");
@@ -751,6 +783,7 @@ function showAlbum(data, isOffline) {
     arrange();
     ui.login.hidden = true;
     ui.album.hidden = false;
+    frame.activate();
     fitAppleViewport();
     if (displayedId && !sequence.includes(displayedId)) {
         clearPicture();
@@ -768,7 +801,7 @@ function showAlbum(data, isOffline) {
 }
 
 function queueAlbumRecovery(delay = 0) {
-    if (recoveryTimer || ui.album.hidden || !navigator.onLine) return;
+    if (frame.sleeping || recoveryTimer || ui.album.hidden || !navigator.onLine) return;
     recoveryTimer = setTimeout(() => {
         recoveryTimer = undefined;
         if (ui.album.hidden || document.visibilityState !== "visible") return;
@@ -782,7 +815,7 @@ function queueAlbumRecovery(delay = 0) {
 }
 
 async function refresh() {
-    if (refreshing) return;
+    if (frame.sleeping || refreshing) return;
     refreshing = true;
     syncButton.disabled = true;
     const requestSession = session;
@@ -894,7 +927,7 @@ syncButton.onclick = async () => {
 };
 
 async function syncOfflinePhotos(data) {
-    if (syncing || offline || !offlineEnabled) return;
+    if (frame.sleeping || syncing || offline || !offlineEnabled) return;
     const signal = albumController.signal;
     syncing = signal;
     const feedback = ui["offline-status"];
@@ -997,14 +1030,74 @@ function refreshOpenAlbum() {
 
 function scheduleDriveRefresh() {
     clearTimeout(driveRefreshTimer);
-    if (refreshing || ui.album.hidden || document.visibilityState !== "visible" || !navigator.onLine) return;
+    if (frame.sleeping || refreshing || ui.album.hidden || document.visibilityState !== "visible" || !navigator.onLine) return;
     const delay = Math.max(0, driveRefreshInterval - (Date.now() - lastDriveCheck));
     driveRefreshTimer = setTimeout(refreshOpenAlbum, delay);
 }
 
+function silenceVideo(media) {
+    if (!(media instanceof HTMLVideoElement)) return;
+    media.muted = true;
+    media.pause();
+}
+
+// Media keys can issue play even when the on-screen controls are hidden.
+ui.stage.addEventListener("play", event => {
+    if (frame.sleeping) silenceVideo(event.target);
+}, true);
+
+// Leave the selected file, video position, play/pause intent and interval intact.
+// A reload in the same tab during this sleep period also retains a manual pause.
+function onSleepChange(sleeping, sleepEnd) {
+    if (sleeping) {
+        clearTimeout(timer);
+        timer = undefined;
+        clearTimeout(recoveryTimer);
+        recoveryTimer = undefined;
+        clearTimeout(driveRefreshTimer);
+        clearTimeout(closeTimer);
+        closeFullscreen.hidden = true;
+        hideControls();
+        seekPointer = undefined;
+        silenceVideo(ui.photo);
+        try {
+            if (sessionStorage.getItem(sleepPauseKey) === String(sleepEnd)) playing = false;
+            if (!playing) sessionStorage.setItem(sleepPauseKey, String(sleepEnd));
+        } catch {}
+        // Reject late media decodes, including a preload promoted to current.
+        renderVersion++;
+        requestedKey = "";
+        cancelPhotoRequests();
+    } else {
+        try { sessionStorage.removeItem(sleepPauseKey); } catch {}
+        if (!immersive) ui.album.classList.remove("controls-hidden");
+        if (Date.now() >= albumData.expires * 1000) {
+            clearPicture();
+            void refresh();
+        } else {
+            if (ui.photo.error) clearPicture();
+            // The ended event may have been delivered just after sleep began.
+            if (playing && intervalSelect.value !== "0" && ui.photo.ended && displayedId === current) {
+                if (sequence.length > 1) current = photoAt(1).id;
+                else ui.photo.currentTime = 0;
+            }
+            void display();
+            if (!immersive) showControls();
+            const connectionChanged = offline ? navigator.onLine : !navigator.onLine;
+            if (connectionChanged || (navigator.onLine && Date.now() - lastDriveCheck >= driveRefreshInterval)) {
+                void refresh();
+            } else {
+                scheduleDriveRefresh();
+                void syncOfflinePhotos(albumData);
+            }
+        }
+    }
+    void updateScreenLock();
+}
+
+const frame = createDisplay({ onSleepChange, updateScreenLock, onClose: showControls });
+ui.status.hidden = frame.sleepDue();
 document.addEventListener("visibilitychange", refreshOpenAlbum);
-document.addEventListener("visibilitychange", updateScreenLock);
-window.addEventListener("pageshow", updateScreenLock);
 ui.album.addEventListener("click", updateScreenLock);
 window.addEventListener("online", () => { if (ui.login.hidden || pendingLogout) void refresh(); });
 window.addEventListener("offline", () => { if (ui.login.hidden) void refresh(); });

@@ -8,8 +8,8 @@
     <title>가족 사진첩 · 빌드 __BUILD_ID__</title>
     <link rel="manifest" href="/album.webmanifest">
     <link rel="apple-touch-icon" href="/icon-192.png">
-    <link rel="stylesheet" href="/album.css?v=27">
-    <script type="module" src="/album.js?v=28"></script>
+    <link rel="stylesheet" href="/album.css?v=__BUILD_ID__">
+    <script type="module" src="/album.js?v=__BUILD_ID__"></script>
 </head>
 <body>
     <main>
@@ -26,6 +26,7 @@
         <section id="album" aria-label="사진 슬라이드" hidden>
             <div id="stage">
                 <img id="photo" alt="" hidden>
+                <div id="media-dimmer" aria-hidden="true"></div>
                 <div id="video-controls" role="group" aria-label="동영상 재생 도구" hidden>
                     <button id="video-play" type="button" aria-label="일시정지">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -67,14 +68,93 @@
                         </select></label>
                         <button id="open-fullscreen" type="button">전체 화면</button>
                         <label id="offline-setting" class="mode" hidden><input id="offline-enabled" type="checkbox"> 오프라인</label>
+                        <button id="open-brightness" type="button" aria-haspopup="dialog">화면 밝기</button>
+                        <button id="open-sleep" type="button" aria-haspopup="dialog">취침 모드</button>
                         <small id="screen-status" role="status" hidden></small>
                         <button id="logout" type="button">로그아웃</button>
                     </div>
                 </div>
                 <p id="offline-status" role="status"></p>
             </footer>
+            <button id="sleep-blackout" type="button" aria-label="취침 메뉴 열기" hidden></button>
+            <div id="sleep-menu" class="display-layer" role="dialog" aria-modal="true" aria-label="취침 메뉴" hidden>
+                <div class="display-card">
+                    <button data-view="10">10분간 보기</button>
+                    <button data-view="30">30분간 보기</button>
+                    <button data-view="60">1시간 보기</button>
+                    <button data-view="today">오늘 취침 모드 해제</button>
+                    <div class="display-actions">
+                        <button id="sleep-settings">설정</button>
+                        <button id="sleep-return">다시 취침</button>
+                    </div>
+                </div>
+            </div>
+            <div id="display-panel" class="display-layer" role="dialog" aria-modal="true" aria-labelledby="display-title" hidden>
+                <div class="display-card">
+                    <h2 id="display-title"></h2>
+                    <div class="display-options">
+                        <div id="brightness-options">
+                            <div class="brightness-modes" role="group" aria-label="밝기 방식">
+                                <label><input type="radio" name="brightness-mode" value="default"><span>기본</span></label>
+                                <label><input type="radio" name="brightness-mode" value="manual"><span>수동</span></label>
+                                <label><input type="radio" name="brightness-mode" value="auto"><span>시간대별 자동</span></label>
+                            </div>
+                            <div id="manual-options" class="brightness-range" hidden>
+                                <input id="manual-level" type="range" min="10" max="100" step="5" aria-label="수동 밝기">
+                                <output for="manual-level"></output>
+                            </div>
+                            <div id="auto-options" hidden>
+                                <p>이 기기의 현지 시간을 따릅니다. 각 시간대는 다음 시작 시각까지 이어집니다.</p>
+                                <template id="brightness-slot">
+                                    <div class="brightness-slot">
+                                        <label><span></span><input type="time" placeholder="07:00" maxlength="5"></label>
+                                        <div class="brightness-range">
+                                            <input type="range" min="10" max="100" step="5">
+                                            <output></output>
+                                        </div>
+                                    </div>
+                                </template>
+                                <div id="brightness-slots"></div>
+                                <label class="display-row">밝기 전환
+                                    <select id="brightness-fade">
+                                        <option value="0">즉시</option>
+                                        <option value="3">3초</option>
+                                        <option value="5">5초</option>
+                                        <option value="10">10초</option>
+                                        <option value="30">30초</option>
+                                    </select>
+                                </label>
+                            </div>
+                            <p>사진과 동영상에만 적용됩니다. 기기의 자동 밝기와 함께 사용할 수 있습니다.</p>
+                        </div>
+                        <div id="sleep-options">
+                            <label class="display-row">취침 모드 사용 <input id="sleep-enabled" type="checkbox"></label>
+                            <div id="sleep-schedule">
+                                <label class="display-row">취침 시작 <input type="time" id="sleep-start" placeholder="23:00" maxlength="5"></label>
+                                <label class="display-row">기상 <input type="time" id="sleep-end" placeholder="07:00" maxlength="5"></label>
+                                <label class="display-row">취침 방식
+                                    <select id="sleep-method">
+                                        <option value="black">검은 화면 유지</option>
+                                        <option value="off">화면 꺼짐 허용</option>
+                                    </select>
+                                </label>
+                                <p id="sleep-hint"></p>
+                            </div>
+                            <p>취침 중에는 재생이 멈춥니다. 검은 화면을 누르면 잠시 사진을 볼 수 있습니다.</p>
+                        </div>
+                        <button type="button" id="display-reset">밝기 및 취침 설정 초기화</button>
+                        <p id="reset-hint" role="status" hidden>기본값을 불러왔습니다. 저장하면 밝기와 취침 설정이 함께 변경됩니다.</p>
+                    </div>
+                    <p id="display-error" role="alert" hidden></p>
+                    <div class="display-actions">
+                        <button type="button" id="display-cancel">취소</button>
+                        <button type="button" id="display-save">저장</button>
+                    </div>
+                </div>
+            </div>
+            <p id="display-notice" role="status" hidden>브라우저 저장소를 사용할 수 없어 현재 창에만 적용했습니다.</p>
         </section>
-        <p id="status" role="status">사진첩을 여는 중…</p>
+        <p id="status" role="status" hidden>사진첩을 여는 중…</p>
         <button id="retry" type="button" hidden>다시 시도</button>
     </main>
 </body>

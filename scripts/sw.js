@@ -1,6 +1,7 @@
 const shell = "photo-frame-shell-__BUILD_ID__";
 const assets = [
     "/", "/album.css", "/album.js", "/offline.js", "/album.webmanifest", "/icon-192.png", "/icon-512.png",
+    "/display.js", "/display-time.js", "/display-panel.js",
     "/heic.js", "/heic-worker.js", "/vendor/heic-to/decoder.js", "/video.js",
 ];
 
