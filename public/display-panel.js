@@ -1,4 +1,4 @@
-import { defaultSettings, validateSettings } from "./display-time.js?v=1";
+import { defaultSettings, validateSettings } from "./display-time.js?v=2";
 
 export function createDisplayPanel({ getSettings, preview, save, override, onClose }) {
     const byId = id => document.getElementById(id);
@@ -10,6 +10,11 @@ export function createDisplayPanel({ getSettings, preview, save, override, onClo
     const modes = [...panel.querySelectorAll('[name="brightness-mode"]')];
     const manual = byId("manual-level");
     const fade = byId("brightness-fade");
+    const touchOptions = byId("touch-options");
+    const touchEnabled = byId("touch-enabled");
+    const touchLevel = byId("touch-level");
+    const touchHold = byId("touch-hold");
+    const touchFade = byId("touch-fade");
     const enabled = byId("sleep-enabled");
     const start = byId("sleep-start");
     const end = byId("sleep-end");
@@ -41,6 +46,10 @@ export function createDisplayPanel({ getSettings, preview, save, override, onClo
         for (const input of modes) input.checked = input.value === base.mode;
         manual.value = base.manual;
         fade.value = base.fade;
+        touchEnabled.checked = base.touch.enabled;
+        touchLevel.value = base.touch.level;
+        touchHold.value = base.touch.hold;
+        touchFade.value = base.touch.fade;
         slots.forEach(({ time, range }, index) => {
             time.value = base.slots[index].start;
             range.value = base.slots[index].level;
@@ -56,6 +65,10 @@ export function createDisplayPanel({ getSettings, preview, save, override, onClo
         // Ignore unfinished time edits in sections the user subsequently disabled.
         return {
             mode, manual: Number(manual.value), fade: Number(fade.value),
+            touch: {
+                enabled: touchEnabled.checked, level: Number(touchLevel.value),
+                hold: Number(touchHold.value), fade: Number(touchFade.value),
+            },
             slots: mode === "auto" ? slots.map(({ time, range }) => ({
                 start: time.value, level: Number(range.value),
             })) : base.slots,
@@ -65,16 +78,18 @@ export function createDisplayPanel({ getSettings, preview, save, override, onClo
         };
     }
 
-    function refresh() {
+    function refresh(event) {
         const draft = readDraft();
         byId("manual-options").hidden = draft.mode !== "manual";
         byId("auto-options").hidden = draft.mode !== "auto";
+        touchOptions.hidden = draft.mode === "default";
+        byId("touch-settings").hidden = !touchEnabled.checked;
         byId("sleep-schedule").hidden = !enabled.checked;
         const hint = method.value === "off"
             ? "기기의 화면 꺼짐 설정을 따릅니다. 기상 시간에 화면을 직접 켜야 할 수 있습니다."
             : "검은 화면에서도 LCD 백라이트는 켜져 있을 수 있습니다.";
         if (byId("sleep-hint").textContent !== hint) byId("sleep-hint").textContent = hint;
-        for (const range of [manual, ...slots.map(slot => slot.range)]) {
+        for (const range of [manual, touchLevel, ...slots.map(slot => slot.range)]) {
             const text = range.value + "%";
             if (range.nextElementSibling.value !== text) range.nextElementSibling.value = text;
         }
@@ -82,7 +97,10 @@ export function createDisplayPanel({ getSettings, preview, save, override, onClo
         if (error.textContent !== message) error.textContent = message;
         error.hidden = !message;
         byId("display-save").disabled = Boolean(message);
-        if (!message && previewing) preview(draft);
+        if (!message && previewing) {
+            const touch = touchEnabled.checked && touchOptions.contains(event?.target ?? null);
+            preview(draft, touch);
+        }
     }
 
     function isOpen() {
@@ -95,13 +113,18 @@ export function createDisplayPanel({ getSettings, preview, save, override, onClo
         }
     }
 
-    function close() {
+    function hideDialog() {
         clearTimeout(menuTimer);
         if (!isOpen()) return;
         menu.hidden = panel.hidden = true;
         album.classList.remove("display-editing");
         if (previewing) preview(null);
         previewing = false;
+    }
+
+    function close() {
+        if (!isOpen()) return;
+        hideDialog();
         if (!blackout.hidden) {
             blackout.focus({ preventScroll: true });
         } else {
@@ -134,7 +157,7 @@ export function createDisplayPanel({ getSettings, preview, save, override, onClo
     panel.oninput = refresh;
     panel.onchange = event => {
         // Older TV browsers sometimes issue only change for selects and times.
-        if (event.target.type !== "range") refresh();
+        if (event.target.type !== "range") refresh(event);
     };
     byId("display-reset").onclick = () => {
         populate(defaultSettings());
@@ -155,9 +178,10 @@ export function createDisplayPanel({ getSettings, preview, save, override, onClo
     byId("display-save").onclick = () => {
         const draft = readDraft();
         if (validateSettings(draft)) return;
+        const brightness = opener === byId("open-brightness");
         previewing = false;
         close();
-        if (!save(draft)) showNotice();
+        if (!save(draft, brightness)) showNotice();
     };
 
     function restartMenuTimer() {
@@ -186,7 +210,8 @@ export function createDisplayPanel({ getSettings, preview, save, override, onClo
             notice.hidden = true;
             clearTimeout(noticeTimer);
         } else if (pendingNotice) showNotice();
-        close();
+        // A scheduled change must not trigger the user's close/hold callback.
+        hideDialog();
         blockBackground(sleeping);
         if (sleeping) blackout.focus({ preventScroll: true });
     }

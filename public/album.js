@@ -1,4 +1,4 @@
-import { createDisplay } from "./display.js?v=1";
+import { createDisplay } from "./display.js?v=2";
 import { clearSavedPhotos, offlineReady, offlineSupported, photoUrl, readPhoto, rememberList, savedList } from "./offline.js";
 import { decodeHeic, isHeicPhoto, stopHeicDecoding } from "./heic.js";
 import { canPlayVideo, isVideo, loadVideo, stopVideo } from "./video.js";
