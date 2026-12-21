@@ -1,5 +1,5 @@
-import { defaultSettings, displayState, validateSettings } from "./display-time.js?v=1";
-import { createDisplayPanel } from "./display-panel.js?v=1";
+import { defaultSettings, displayState, validateSettings, validTouch } from "./display-time.js?v=2";
+import { createDisplayPanel } from "./display-panel.js?v=2";
 
 const settingsKey = "photo-frame-display-v1";
 const overrideKey = "photo-frame-sleep-override-v1";
@@ -20,6 +20,9 @@ function store(key, value) {
 
 function loadSettings() {
     const value = read(settingsKey);
+    // Older v1 devices have valid brightness and sleep schedules but no touch settings.
+    if (!value || typeof value !== "object") return defaultSettings();
+    if (!validTouch(value.touch)) value.touch = defaultSettings().touch;
     return validateSettings(value) ? defaultSettings() : value;
 }
 
@@ -28,6 +31,7 @@ export function createDisplay({ onSleepChange, updateScreenLock, onClose }) {
     let settings = loadSettings();
     let exception = read(overrideKey);
     let draft;
+    let touchUntil = 0;
     let active = false;
     let sleeping = false;
     let deadline;
@@ -49,6 +53,11 @@ export function createDisplay({ onSleepChange, updateScreenLock, onClose }) {
             && exception.until > now.getTime();
     }
 
+    function previewLevel(now) {
+        const level = displayState(draft.settings, now).level;
+        return draft.touch ? Math.max(level, draft.settings.touch.level) : level;
+    }
+
     function sync(force = false) {
         if (!active) return;
         clearTimeout(deadline);
@@ -62,18 +71,34 @@ export function createDisplay({ onSleepChange, updateScreenLock, onClose }) {
         const wasSleeping = sleeping;
         sleeping = state.sleeping && !temporary;
         const changed = sleeping !== wasSleeping;
-        const fade = !force && !draft && !changed && lastSlot !== state.slot ? settings.fade : 0;
-        lastSlot = state.slot;
+        // Timed viewing stays bright through a reload. Skipping tonight simply
+        // restores the normal brightness schedule until the next sleep period.
+        const fullView = temporary && exception.full === true;
+        if (changed || sleeping || fullView || !settings.touch.enabled || settings.mode === "default") touchUntil = 0;
+        const remaining = touchUntil - now.getTime();
+        const returning = touchUntil > 0 && !panel.isOpen()
+            && (remaining <= 0 || remaining > settings.touch.hold * 1000);
+        if (returning) touchUntil = 0;
         if (!sleeping) {
-            const level = draft && !changed ? displayState(draft, now).level : state.level;
+            let level = state.level;
+            if (fullView) level = 100;
+            else if (touchUntil) level = Math.max(level, settings.touch.level);
+            if (draft && !changed) level = previewLevel(now);
+            let fade = 0;
+            if (!force && !changed && !draft) {
+                if (returning) fade = settings.touch.fade;
+                else if (lastSlot !== state.slot) fade = settings.fade;
+            }
             setLevel(level, fade, changed || force);
         }
+        lastSlot = state.slot;
         if (changed) {
             panel.setSleeping(sleeping);
             onSleepChange(sleeping, state.sleepEnd);
         }
         if (!active) return;
-        const next = temporary ? Math.min(state.next, exception.until) : state.next;
+        let next = temporary ? Math.min(state.next, exception.until) : state.next;
+        if (touchUntil && !panel.isOpen()) next = Math.min(next, touchUntil);
         // One deadline for every feature. Bound clock drift after manual device
         // clock/time zone changes, and don't poll at all with no schedule.
         if (Number.isFinite(next)) {
@@ -83,12 +108,13 @@ export function createDisplay({ onSleepChange, updateScreenLock, onClose }) {
 
     const panel = createDisplayPanel({
         getSettings: () => settings,
-        preview(value) {
-            draft = value;
-            if (!sleeping) setLevel(displayState(draft || settings, new Date()).level, 0, true);
+        preview(value, touch) {
+            draft = value && { settings: value, touch };
+            if (draft && !sleeping) setLevel(previewLevel(new Date()), 0, true);
         },
-        save(value) {
+        save(value, brightness) {
             draft = null;
+            if (brightness) touchUntil = 0;
             const { enabled, start, end } = settings.sleep;
             if (enabled !== value.sleep.enabled || start !== value.sleep.start || end !== value.sleep.end) {
                 exception = null;
@@ -105,13 +131,35 @@ export function createDisplay({ onSleepChange, updateScreenLock, onClose }) {
             const { sleepEnd } = displayState(settings, now);
             if (sleepEnd) {
                 const until = minutes === "today" ? sleepEnd : Math.min(sleepEnd, now.getTime() + minutes * 60_000);
-                exception = { end: sleepEnd, until };
+                exception = { end: sleepEnd, until, full: minutes !== "today" };
                 store(overrideKey, exception);
             }
             sync(true);
         },
-        onClose,
+        onClose() {
+            if (active && !sleeping) {
+                if (touchUntil) touchUntil = Date.now() + settings.touch.hold * 1000;
+                sync(true);
+            }
+            onClose();
+        },
     });
+
+    // Only interacting with the media starts a boost. Toolbar clicks and
+    // seeking extend it; auto-advance, focus and pointer motion never do.
+    const album = document.getElementById("album");
+    const stage = document.getElementById("stage");
+    function interact(event) {
+        if (!active || sleeping || panel.isOpen() || !settings.touch.enabled || settings.mode === "default") return;
+        if (stage.contains(event.target) && event.type === "click") {
+            touchUntil = Date.now() + settings.touch.hold * 1000;
+            sync(true);
+        } else if (touchUntil) {
+            // The pending deadline will recheck the extended time.
+            touchUntil = Date.now() + settings.touch.hold * 1000;
+        }
+    }
+    for (const name of ["click", "input", "keydown"]) album.addEventListener(name, interact, true);
 
     function resume() {
         if (!active) return;
@@ -125,6 +173,7 @@ export function createDisplay({ onSleepChange, updateScreenLock, onClose }) {
     window.addEventListener("focus", resume);
     window.addEventListener("storage", event => {
         if (event.key !== settingsKey && event.key !== overrideKey && event.key !== null) return;
+        touchUntil = 0;
         settings = loadSettings();
         exception = read(overrideKey);
         if (active) {
@@ -150,6 +199,7 @@ export function createDisplay({ onSleepChange, updateScreenLock, onClose }) {
         },
         deactivate() {
             active = false;
+            touchUntil = 0;
             clearTimeout(deadline);
             panel.close();
             if (sleeping) panel.setSleeping(false);

@@ -267,6 +267,9 @@ main:has(#album:not([hidden])) #retry { top: calc(max(12px, env(safe-area-inset-
 .brightness-range { min-width: 0; }
 .brightness-range input { flex: 1; width: 100%; padding: 0; cursor: pointer; }
 .brightness-range output { flex: none; min-width: 3em; color: #edbc82; text-align: right; }
+#touch-options { margin-top: 12px; border-top: 1px solid #655a4f; }
+.touch-timing { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px 16px; }
+.touch-timing .display-row { margin-top: 0; }
 #display-reset { padding: 0; border: none; background: transparent; text-decoration: underline; text-underline-offset: 4px; color: #d1c3b3; font-size: 14px; }
 #display-error { margin: 6px 0 0; color: #ffbba1; }
 #display-notice {

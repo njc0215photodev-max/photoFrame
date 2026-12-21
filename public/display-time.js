@@ -9,12 +9,18 @@ export function defaultSettings() {
             { start: "21:00", level: 50 },
         ],
         fade: 5,
+        touch: { enabled: true, level: 100, hold: 10, fade: 3 },
         sleep: { enabled: false, start: "23:00", end: "07:00", method: "black" },
     };
 }
 
 function validLevel(level) {
     return Number.isInteger(level) && level >= 10 && level <= 100 && level % 5 === 0;
+}
+
+export function validTouch(touch) {
+    return typeof touch?.enabled === "boolean" && validLevel(touch.level)
+        && [5, 10, 15, 30, 60].includes(touch.hold) && [0, 3, 5, 10, 30].includes(touch.fade);
 }
 
 function validTime(time) {
@@ -24,6 +30,7 @@ function validTime(time) {
 export function validateSettings(settings) {
     if (!["default", "manual", "auto"].includes(settings?.mode)) return "밝기 방식을 선택해 주세요.";
     if (![0, 3, 5, 10, 30].includes(settings.fade)) return "밝기 전환 시간을 선택해 주세요.";
+    if (!validTouch(settings.touch)) return "터치 시 밝기와 유지 시간, 복귀 시간을 확인해 주세요.";
     const { manual, slots, sleep } = settings;
     if (!Array.isArray(slots) || slots.length !== 4) return "네 시간대를 모두 설정해 주세요.";
     const starts = Array.from(slots, slot => slot?.start);

@@ -18,6 +18,16 @@ test("기본과 수동 밝기는 취침을 켜지 않으면 예약이 필요 없
     }
 });
 
+test("터치 밝기, 유지 시간, 복귀 시간은 설정 범위 안에서만 허용한다", () => {
+    const settings = defaultSettings();
+    assert.deepEqual(settings.touch, { enabled: true, level: 100, hold: 10, fade: 3 });
+    for (const patch of [{ enabled: 1 }, { level: 9 }, { level: 57 }, { hold: 0 }, { hold: 3600 }, { fade: 1 }]) {
+        assert.ok(validateSettings({ ...settings, touch: { ...settings.touch, ...patch } }));
+    }
+    settings.touch = { enabled: false, level: 10, hold: 60, fade: 0 };
+    assert.equal(validateSettings(settings), "");
+});
+
 test("잘못된 저장값은 거부하고 기본값은 호출마다 새로 만든다", () => {
     const settings = defaultSettings();
     for (const bad of [null, {}, [], 0, "auto"]) assert.ok(validateSettings(bad));
