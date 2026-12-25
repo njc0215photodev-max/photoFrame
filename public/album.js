@@ -1,4 +1,4 @@
-import { createDisplay } from "./display.js?v=2";
+import { createDisplay } from "./display.js?v=3";
 import { clearSavedPhotos, offlineReady, offlineSupported, photoUrl, readPhoto, rememberList, savedList } from "./offline.js";
 import { decodeHeic, isHeicPhoto, stopHeicDecoding } from "./heic.js";
 import { canPlayVideo, isVideo, loadVideo, stopVideo } from "./video.js";
@@ -1095,7 +1095,7 @@ function onSleepChange(sleeping, sleepEnd) {
     void updateScreenLock();
 }
 
-const frame = createDisplay({ onSleepChange, updateScreenLock, onClose: showControls });
+const frame = createDisplay({ tvMode, onSleepChange, updateScreenLock, onClose: showControls });
 ui.status.hidden = frame.sleepDue();
 document.addEventListener("visibilitychange", refreshOpenAlbum);
 ui.album.addEventListener("click", updateScreenLock);

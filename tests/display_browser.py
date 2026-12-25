@@ -66,11 +66,13 @@ class Display(unittest.TestCase):
         else:
             route.fulfill(path=PUBLIC / "icon-192.png")
 
-    def open(self, *, sleep=False, clock="22:59:50", wakelock=True, photos=PHOTOS, touch=False):
+    def open(self, *, sleep=False, clock="22:59:50", wakelock=True, photos=PHOTOS, touch=False, android=False):
         self.photos = photos
         self.authorized = True
         self.errors, self.requests = [], []
-        p = self.browser.new_page(timezone_id="Asia/Seoul", service_workers="block", has_touch=touch)
+        mobile = dict(is_mobile=True, user_agent="Mozilla/5.0 (Linux; Android 14) Chrome/131.0 Mobile") if android else {}
+        p = self.browser.new_page(timezone_id="Asia/Seoul", service_workers="block",
+                                  has_touch=touch or android, **mobile)
         self.addCleanup(p.context.close)
         self.addCleanup(self.assertEqual, self.errors, [])
         p.on("pageerror", lambda error: self.errors.append(str(error)))
@@ -222,6 +224,93 @@ class Display(unittest.TestCase):
         expect(shade).to_have_css("opacity", "0.6")
         p.click("#stage")
         expect(shade).to_have_css("opacity", "0")
+
+    def pick_time(self, p, field, hour, minute, *, cancel=False):
+        expect(p.locator(field)).to_be_hidden()
+        p.tap(field + "-picker")
+        picker = p.locator("#time-picker")
+        expect(picker).to_be_visible()
+        for unit, value in (("hour", hour), ("minute", minute)):
+            button = picker.locator(f'[data-{unit}="{value}"], [data-{unit}="{value:02}"]')
+            expect(button).to_be_in_viewport(ratio=1)
+            button.tap()
+        expect(p.locator("#time-apply")).to_be_in_viewport(ratio=1)
+        p.tap("#time-cancel" if cancel else "#time-apply")
+        expect(picker).to_be_hidden()
+        expect(p.locator("#display-panel")).to_be_visible()
+
+    def test_android_landscape_sleep_picker_cancel_validate_and_save(self):
+        p = self.open(android=True)
+        p.set_viewport_size({"width": 640, "height": 360})
+        p.tap("#toggle-settings")
+        p.tap("#open-sleep")
+        p.tap("#sleep-enabled")
+        self.pick_time(p, "#sleep-start", 23, 30, cancel=True)
+        expect(p.locator("#sleep-start")).to_have_value("23:00")
+        self.pick_time(p, "#sleep-start", 23, 30)
+        expect(p.locator("#sleep-start")).to_have_value("23:30")
+        self.pick_time(p, "#sleep-end", 23, 30)
+        expect(p.locator("#display-save")).to_be_disabled()
+        self.pick_time(p, "#sleep-end", 6, 45)
+        p.tap("#display-save")
+        p.reload()
+        expect(p.locator("#photo")).to_be_visible()
+        p.tap("#toggle-settings")
+        p.tap("#open-sleep")
+        expect(p.locator("#sleep-start")).to_have_value("23:30")
+        expect(p.locator("#sleep-end")).to_have_value("06:45")
+        expect(p.locator("#sleep-start-picker")).to_be_visible()
+        expect(p.locator("#sleep-end-picker")).to_be_visible()
+
+    def test_android_tablet_drag_and_minute_steps(self):
+        p = self.open(android=True)
+        p.tap("#open-sleep")
+        p.tap("#sleep-enabled")
+        p.tap("#sleep-start-picker")
+        p.tap('[data-hour="0"]')
+        p.tap("#clock-less")
+        expect(p.locator("#clock-minute")).to_have_text("59")
+        p.keyboard.press("Escape")
+        expect(p.locator("#sleep-start-picker")).to_have_text("23:00")
+        p.tap("#sleep-start-picker")
+        p.tap('[data-hour="0"]')
+        dial = p.locator("#clock-face").bounding_box()
+        start = p.locator('[data-minute="0"]').bounding_box()
+        p.mouse.move(start["x"] + start["width"]/2, start["y"] + start["height"]/2)
+        p.mouse.down()
+        p.mouse.move(dial["x"] + dial["width"] * 0.91, dial["y"] + dial["height"]/2, steps=8)
+        p.mouse.up()
+        expect(p.locator("#clock-minute")).to_have_text("15")
+        p.tap("#clock-more")
+        p.tap("#time-apply")
+        expect(p.locator("#sleep-start-picker")).to_have_text("00:16")
+        p.tap("#display-save")
+        self.assertEqual(p.evaluate("key => JSON.parse(localStorage.getItem(key)).sleep.start", KEY), "00:16")
+
+    def test_tv_mode_keeps_native_fields_and_skips_heic(self):
+        heic = dict(id="4", name="4.heic", mimeType="image/heic", createdTime="2025-01-04")
+        p = self.open(android=True, photos=PHOTOS + [heic])
+        expect(p.locator("#position")).to_have_text("2 / 4")
+        p.goto("http://127.0.0.1/?tv=1")
+        expect(p.locator("#position")).to_have_text("1 / 3")
+        p.tap("#open-sleep")
+        p.tap("#sleep-enabled")
+        expect(p.locator('#sleep-start[type="time"]')).to_be_visible()
+
+    def test_android_portrait_auto_picker_preview_and_discard(self):
+        p = self.open(android=True, clock="06:45:00")
+        p.set_viewport_size({"width": 360, "height": 640})
+        p.tap("#toggle-settings")
+        p.tap("#open-brightness")
+        p.tap("input[value=auto]")
+        shade = p.locator("#media-dimmer")
+        expect(shade).to_have_css("opacity", "0.5")
+        self.pick_time(p, "#slot-start-0", 6, 30)
+        expect(p.locator("#slot-start-0")).to_have_value("06:30")
+        expect(shade).to_have_css("opacity", "0.3")
+        p.tap("#display-cancel")
+        expect(shade).to_have_css("opacity", "0")
+        self.assertIsNone(p.evaluate("key => localStorage.getItem(key)", KEY))
 
     def test_settings_validation_and_auto_boundary(self):
         p = self.open(clock="20:59:50")

@@ -1,5 +1,5 @@
 import { defaultSettings, displayState, validateSettings, validTouch } from "./display-time.js?v=2";
-import { createDisplayPanel } from "./display-panel.js?v=2";
+import { createDisplayPanel } from "./display-panel.js?v=3";
 
 const settingsKey = "photo-frame-display-v1";
 const overrideKey = "photo-frame-sleep-override-v1";
@@ -26,7 +26,7 @@ function loadSettings() {
     return validateSettings(value) ? defaultSettings() : value;
 }
 
-export function createDisplay({ onSleepChange, updateScreenLock, onClose }) {
+export function createDisplay({ tvMode, onSleepChange, updateScreenLock, onClose }) {
     const dimmer = document.getElementById("media-dimmer");
     let settings = loadSettings();
     let exception = read(overrideKey);
@@ -107,6 +107,7 @@ export function createDisplay({ onSleepChange, updateScreenLock, onClose }) {
     }
 
     const panel = createDisplayPanel({
+        tvMode,
         getSettings: () => settings,
         preview(value, touch) {
             draft = value && { settings: value, touch };
