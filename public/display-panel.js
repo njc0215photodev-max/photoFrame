@@ -1,6 +1,7 @@
+import { createTimePicker } from "./time-picker.js?v=1";
 import { defaultSettings, validateSettings } from "./display-time.js?v=2";
 
-export function createDisplayPanel({ getSettings, preview, save, override, onClose }) {
+export function createDisplayPanel({ tvMode, getSettings, preview, save, override, onClose }) {
     const byId = id => document.getElementById(id);
     const album = byId("album");
     const panel = byId("display-panel");
@@ -41,6 +42,8 @@ export function createDisplayPanel({ getSettings, preview, save, override, onClo
         return { time, range };
     });
 
+    const clock = tvMode ? null : createTimePicker(panel, [start, end, ...slots.map(slot => slot.time)]);
+
     function populate(settings) {
         base = settings;
         for (const input of modes) input.checked = input.value === base.mode;
@@ -58,6 +61,7 @@ export function createDisplayPanel({ getSettings, preview, save, override, onClo
         start.value = base.sleep.start;
         end.value = base.sleep.end;
         method.value = base.sleep.method;
+        clock?.sync();
     }
 
     function readDraft() {
@@ -117,6 +121,7 @@ export function createDisplayPanel({ getSettings, preview, save, override, onClo
         clearTimeout(menuTimer);
         if (!isOpen()) return;
         menu.hidden = panel.hidden = true;
+        clock?.cancel();
         album.classList.remove("display-editing");
         if (previewing) preview(null);
         previewing = false;
@@ -221,7 +226,7 @@ export function createDisplayPanel({ getSettings, preview, save, override, onClo
     for (const layer of [panel, menu, blackout]) {
         layer.onpointerdown = layer.onpointermove = event => event.stopPropagation();
         if (layer !== blackout) layer.onclick = event => {
-            if (event.target === layer) close();
+            if (event.target === layer && !clock?.cancel()) close();
         };
     }
     document.addEventListener("keydown", event => {
@@ -240,7 +245,7 @@ export function createDisplayPanel({ getSettings, preview, save, override, onClo
         if (event.key === "Escape") {
             event.stopPropagation();
             event.preventDefault();
-            close();
+            if (!clock?.cancel()) close();
         } else if (event.key === "Tab") {
             const active = menu.hidden ? panel : menu;
             const controls = [...active.querySelectorAll("input, select, button")].filter(control =>

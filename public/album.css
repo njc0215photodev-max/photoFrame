@@ -297,3 +297,102 @@ main:has(#album:not([hidden])) #retry { top: calc(max(12px, env(safe-area-inset-
     #display-panel .display-actions { margin-top: 4px; }
     .display-card h2 { margin-bottom: 0; }
 }
+
+/* Keep confirmation on screen in portrait, landscape and split screen. */
+.time-trigger { min-width: 6em; font-variant-numeric: tabular-nums; }
+#display-panel:has(#time-picker:not([hidden])) { justify-content: center; align-items: center; }
+#display-panel #time-picker {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    width: min(100%, 356px);
+    max-height: 100%;
+    text-align: center;
+    user-select: none;
+}
+.clock-value, .clock-steps { display: flex; justify-content: center; align-items: center; gap: 8px; }
+.clock-value { font-size: 1.75rem; line-height: 1; }
+.clock-value button { font-weight: 600; min-width: 2.4em; }
+.clock-steps { margin: 6px 0 10px; }
+.clock-steps button { min-width: 5.5em; }
+.clock-value [aria-pressed=true] { color: #edbc82; border-color: currentColor; background: #433322; }
+#clock-face {
+    position: relative;
+    width: min(100%, 320px, 100vh - 250px);
+    width: min(100%, 320px, 100dvh - 250px);
+    aspect-ratio: 1;
+    align-self: center;
+    justify-self: center;
+    background: #302922;
+    border-radius: 50%;
+    touch-action: none;
+}
+#clock-hand {
+    position: absolute;
+    left: calc(50% - 1px);
+    bottom: 50%;
+    width: 2px;
+    transform-origin: bottom;
+    background: #edbc82;
+}
+#clock-hand::before, #clock-hand::after {
+    content: "";
+    position: absolute;
+    left: -4px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: inherit;
+}
+#clock-hand::before { bottom: -5px; }
+#clock-hand::after { top: -5px; }
+#clock-face button {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    border: none;
+    border-radius: 50%;
+    background: #302922;
+    width: 14%;
+    aspect-ratio: 1;
+    min-height: 0;
+    padding: 0;
+    font-size: 1rem;
+    line-height: 1;
+}
+#clock-face button[aria-pressed=true], #time-apply {
+    background: #edbc82;
+    color: #21180f;
+    font-weight: 650;
+}
+@media (max-height: 515px) and (min-width: 460px) {
+    #display-panel #time-picker {
+        width: min(100%, 580px);
+        grid-template-columns: minmax(184px, 1fr) auto;
+        grid-template-rows: 1fr auto;
+        align-items: center;
+        column-gap: 12px;
+        padding: 8px;
+    }
+    #clock-face {
+        grid-column: 2;
+        grid-row: 1 / 3;
+        width: min(320px, 100vh - 44px, 100vw - 250px);
+        width: min(320px, 100dvh - 44px, 100vw - 250px);
+    }
+}
+@media (max-height: 479px) and (max-width: 459px) {
+    #display-panel #time-picker { padding: 8px; }
+    .clock-controls { display: grid; align-items: center; }
+    .clock-controls h2 { margin: 0; }
+    .clock-value, .clock-steps { grid-area: 2 / 1; margin: 4px 0; }
+    .clock-value { font-size: 1.375rem; }
+    .clock-steps { justify-content: space-between; pointer-events: none; }
+    .clock-steps button { min-width: 0; padding: 4px; font-size: 14px; pointer-events: auto; }
+    #clock-face { width: min(100%, 100vh - 175px); width: min(100%, 100dvh - 175px); }
+    #clock-face button { font-size: 14px; }
+}
+@media (max-height: 374px) and (max-width: 459px), (max-height: 245px) {
+    /* In very short windows the hour and minute steppers remain usable. */
+    #clock-face { display: none; }
+    #display-panel #time-picker { display: flex; width: min(100%, 356px); }
+    .clock-controls { overflow-y: auto; }
+}
